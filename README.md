@@ -220,11 +220,11 @@ The same matching feeds the **daily brief** (`brief.html`, what the scheduled
 job renders), so even the unattended page says *"this file is already on your
 Mac"* under each deadline, not just *"this is due"*.
 
-Measured on this machine's library (777 files):
+Measured on this machine's library (744 files):
 
 ```
-dashboard build (incl. matching all open tasks)   0.05s
-keyword search over 777 files                     0.00s
+dashboard build (incl. matching all open tasks)   0.04s
+keyword search over 744 files                     0.00s
 ```
 
 The Settings file count includes them, so the number there matches what a rescan
