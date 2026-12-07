@@ -330,3 +330,43 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-so
 ::-webkit-scrollbar { width: 10px; }
 ::-webkit-scrollbar-thumb { background: rgba(127, 127, 127, 0.25); border-radius: 6px; border: 3px solid transparent; background-clip: content-box; }
 ::-webkit-scrollbar-thumb:hover { background: rgba(127, 127, 127, 0.4); background-clip: content-box; }
+
+/* ------------------------------------------------------------ file search */
+
+.find-card { padding: 12px 14px; }
+.find-row { display: flex; align-items: center; gap: 12px; }
+.find-row input[type="search"] {
+  flex: 1; font: inherit; font-size: 13.5px; color: var(--ink);
+  background: var(--panel-2); border: 1px solid var(--line);
+  border-radius: 9px; padding: 9px 12px; outline: none;
+}
+.find-row input[type="search"]:focus { border-color: var(--accent); background: var(--panel); }
+.find-row input[type="search"]::-webkit-search-cancel-button { cursor: pointer; }
+.doc-results { margin-top: 10px; display: flex; flex-direction: column; gap: 2px; max-height: 300px; overflow-y: auto; }
+
+.doc-hit {
+  display: flex; gap: 10px; align-items: flex-start; width: 100%; text-align: left;
+  background: none; border: 0; border-radius: 8px; padding: 8px 8px; cursor: pointer;
+  font: inherit; color: inherit;
+}
+.doc-hit:hover { background: var(--panel-2); }
+.doc-hit-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.doc-hit-title { font-size: 13px; font-weight: 560; }
+.doc-hit-folder { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.doc-hit-snippet { font-size: 11.5px; color: var(--muted); line-height: 1.45; }
+
+.file-kind {
+  flex: none; font-size: 9px; font-weight: 700; letter-spacing: 0.06em;
+  color: var(--muted); background: var(--panel-2); border: 1px solid var(--line);
+  border-radius: 5px; padding: 2px 5px; margin-top: 2px; min-width: 44px; text-align: center;
+}
+
+.files { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 2px; }
+.file-chip {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
+  background: var(--accent-soft); border: 1px solid transparent; border-radius: 999px;
+  padding: 3px 10px 3px 4px; cursor: pointer; font: inherit; color: var(--ink);
+}
+.file-chip:hover { border-color: var(--accent); }
+.file-chip .file-kind { background: var(--panel); margin: 0; }
+.file-name { font-size: 11.5px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

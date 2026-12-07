@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from . import config, store, syncer
+from . import config, docmatch, store, syncer
 from .priority import classify, hours_until, parse_when, score_item
 
 LOCAL_TZ = datetime.now().astimezone().tzinfo
@@ -184,6 +184,50 @@ def _open_tasks(conn: Any, context: Dict[str, Any], now: datetime, days_back: in
     return tasks
 
 
+def _attach_files(tasks: List[Dict[str, Any]], docs: List[Dict[str, Any]]) -> None:
+    """Put the student's own files on every task they plausibly belong to.
+
+    Matching happens once per task rather than once per rendered list, so a
+    document cannot appear twice with different snippets in the same view.
+    """
+    if not docs:
+        for task in tasks:
+            task["files"] = []
+        return
+    cache: Dict[str, List[Dict[str, Any]]] = {}
+    for task in tasks:
+        key = task.get("title") or ""
+        if key not in cache:
+            cache[key] = docmatch.match(docs, key, task.get("course") or "", limit=3)
+        task["files"] = cache[key]
+
+
+# ------------------------------------------------------------------ documents
+
+
+def search_docs(conn: Any, query: str, limit: int = 25) -> Dict[str, Any]:
+    """Search the local document index. Empty query returns nothing, not all."""
+    docs = store.doc_search_rows(conn)
+    results = docmatch.search(docs, query or "", limit=limit)
+    return {
+        "query": query or "",
+        "indexed": len(docs),
+        "results": results,
+    }
+
+
+def reveal_doc(conn: Any, path: str) -> Dict[str, Any]:
+    """Show a file in Finder. Only paths we indexed are ever touched."""
+    row = store.doc_by_path(conn, path)
+    if not row:
+        return {"ok": False, "error": "That file is not in the index any more."}
+    target = Path(path)
+    if not target.exists():
+        return {"ok": False, "error": "That file has moved or been deleted since the last scan."}
+    subprocess.run(["open", "-R", str(target)], check=False)
+    return {"ok": True}
+
+
 # ----------------------------------------------------------------- dashboard
 
 
@@ -191,6 +235,9 @@ def dashboard(conn: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
     now = _now()
     context = _context(conn)
     tasks = _open_tasks(conn, context, now)
+
+    docs = store.doc_search_rows(conn)
+    _attach_files(tasks, docs)
 
     today_local = _local(now).date()
     due_today = [
@@ -233,18 +280,24 @@ def dashboard(conn: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
         "missing": missing,
         "upcoming": upcoming,
         "courses": course_rows,
-        "recommendations": recommend(conn, cfg, limit=3),
+        "recommendations": recommend(conn, cfg, limit=3, docs=docs),
+        "library": {
+            "indexed": len(docs),
+            "kinds": docmatch.count_indexed(docs),
+        },
     }
 
 
 # ------------------------------------------------------------- recommendations
 
 
-def recommend(conn: Any, cfg: Dict[str, Any], limit: int = 3) -> List[Dict[str, Any]]:
+def recommend(conn: Any, cfg: Dict[str, Any], limit: int = 3, docs: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
     """Rank what to do next. Explainable arithmetic, no model, no guessing."""
     now = _now()
     context = _context(conn)
     tasks = _open_tasks(conn, context, now)
+    if docs is None:
+        docs = store.doc_search_rows(conn)
 
     scored: List[Dict[str, Any]] = []
     for task in tasks:
@@ -285,7 +338,9 @@ def recommend(conn: Any, cfg: Dict[str, Any], limit: int = 3) -> List[Dict[str, 
         )
 
     scored.sort(key=lambda item: (-float(item["score"]), item["due"]))
-    return scored[:limit]
+    top = scored[:limit]
+    _attach_files(top, docs)
+    return top
 
 
 # --------------------------------------------------------------------- planner

@@ -508,6 +508,24 @@ def doc_rows(conn: sqlite3.Connection, limit: int = 200) -> List[sqlite3.Row]:
     )
 
 
+def doc_search_rows(conn: sqlite3.Connection) -> List[Dict[str, Any]]:
+    """Everything the matcher needs, in one read.
+
+    The excerpt is trimmed: matches are decided by the first few thousand
+    characters anyway, and this keeps a 900-file library at a couple of
+    megabytes in memory instead of tens.
+    """
+    rows = conn.execute(
+        "SELECT path, title, substr(coalesce(excerpt, ''), 1, 4000) AS excerpt, mtime FROM docs"
+    )
+    return [dict(row) for row in rows]
+
+
+def doc_by_path(conn: sqlite3.Connection, path: str) -> Optional[Dict[str, Any]]:
+    row = conn.execute("SELECT path, title FROM docs WHERE path = ?", (path,)).fetchone()
+    return dict(row) if row else None
+
+
 # ---------------------------------------------------------------- internals
 
 

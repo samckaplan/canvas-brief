@@ -22,6 +22,26 @@ function esc(value) {
     .replace(/"/g, "&quot;");
 }
 
+const KIND_LABEL = {
+  doc: "DOC", pdf: "PDF", slides: "SLIDES", sheet: "SHEET",
+  page: "PAGE", text: "TEXT", file: "FILE",
+};
+
+/* Your own files, shown next to the assignment they probably belong to. */
+function filesHtml(files) {
+  if (!files || !files.length) return "";
+  return (
+    '<div class="files">' +
+      files.map((file) =>
+        '<button class="file-chip" data-reveal="' + esc(file.path) + '" title="' + esc(file.path) + '">' +
+          '<span class="file-kind">' + esc(KIND_LABEL[file.kind] || "FILE") + "</span>" +
+          '<span class="file-name">' + esc(file.title) + "</span>" +
+        "</button>"
+      ).join("") +
+    "</div>"
+  );
+}
+
 function whenText(task) {
   const hours = task.hours;
   if (hours == null) return "";
@@ -97,6 +117,13 @@ function renderDashboard(data) {
   $("statWeek").textContent = data.stats.this_week;
   $("statMissing").textContent = data.stats.missing;
 
+  const library = data.library || {};
+  if ($("docSearchHint") && library.indexed) {
+    const kinds = library.kinds || {};
+    const parts = Object.keys(kinds).sort().map((k) => kinds[k] + " " + k);
+    $("docSearchHint").textContent = library.indexed + " files indexed" + (parts.length ? " · " + parts.join(", ") : "");
+  }
+
   const recs = data.recommendations || [];
   const recBox = $("recommendations");
   if (!recs.length) {
@@ -115,6 +142,7 @@ function renderDashboard(data) {
             (item.due_local ? " · " + esc(item.due_local) : "") +
           "</div>" +
           '<div class="rec-reason">' + esc(item.reason) + "</div>" +
+          filesHtml(item.files) +
           '<div class="rec-actions">' +
             (item.url ? '<button class="btn tiny" data-open="' + esc(item.url) + '">Open in Canvas</button>' : "") +
             '<button class="btn tiny" data-done="' + esc(item.id) + '">Mark done</button>' +
@@ -185,6 +213,7 @@ function renderList(id, items, emptyText) {
             (item.points ? " · " + esc(item.points) + " pts" : "") +
             (item.missing ? " · missing" : "") +
           "</div>" +
+          filesHtml(item.files) +
         "</div>" +
         '<div class="item-when' + (hot ? " hot" : "") + '">' + esc(whenText(item)) + "</div>" +
         '<div class="item-actions">' +
@@ -201,6 +230,60 @@ async function loadDashboard() {
   const data = await bridge().dashboard();
   if (data && data.error) { toast(data.error); return; }
   renderDashboard(data);
+}
+
+/* ---------------------------------------------------------- file search */
+
+function renderSearch(data) {
+  const box = $("docResults");
+  const hint = $("docSearchHint");
+  const results = (data && data.results) || [];
+  box.hidden = false;
+  if (!results.length) {
+    box.innerHTML = '<div class="empty">No file on this Mac mentions that. Try fewer words.</div>';
+    return;
+  }
+  hint.textContent = results.length + " of " + data.indexed + " indexed";
+  box.innerHTML = results.map((file) => {
+    const folder = (file.folder || "").replace(/^\/Users\/[^/]+/, "~");
+    return (
+      '<button class="doc-hit" data-reveal="' + esc(file.path) + '">' +
+        '<span class="file-kind">' + esc(KIND_LABEL[file.kind] || "FILE") + "</span>" +
+        '<span class="doc-hit-body">' +
+          '<span class="doc-hit-title">' + esc(file.title) + "</span>" +
+          '<span class="doc-hit-folder">' + esc(folder) + "</span>" +
+          (file.snippet ? '<span class="doc-hit-snippet">' + esc(file.snippet) + "</span>" : "") +
+        "</span>" +
+      "</button>"
+    );
+  }).join("");
+}
+
+function wireSearch() {
+  const input = $("docSearch");
+  if (!input) return;
+  input.addEventListener("input", () => {
+    const query = input.value.trim();
+    clearTimeout(wireSearch._timer);
+    if (query.length < 2) {
+      $("docResults").hidden = true;
+      $("docSearchHint").textContent = "";
+      return;
+    }
+    wireSearch._timer = setTimeout(async () => {
+      const data = await bridge().search_docs(query);
+      if (data && data.error) { toast(data.error); return; }
+      if (input.value.trim() !== query) return; // a newer keystroke won
+      renderSearch(data);
+    }, 180);
+  });
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      input.value = "";
+      $("docResults").hidden = true;
+      $("docSearchHint").textContent = "";
+    }
+  });
 }
 
 /* ------------------------------------------------------------------ planner */
@@ -515,6 +598,13 @@ function wireActions() {
       loadSettings();
       return;
     }
+
+    const reveal = event.target.closest("[data-reveal]");
+    if (reveal) {
+      const result = await bridge().reveal_doc(reveal.dataset.reveal);
+      if (result && !result.ok) toast(result.error || "Could not show that file");
+      return;
+    }
   });
 
   document.querySelectorAll(".nav-btn").forEach((btn) => {
@@ -737,6 +827,7 @@ async function init() {
     state.settings = data.settings;
     wirePlanner();
     wireActions();
+    wireSearch();
     window.__ready = true;
   } catch (error) {
     console.error(error);

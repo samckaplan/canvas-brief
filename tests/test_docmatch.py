@@ -1,0 +1,100 @@
+from __future__ import annotations
+
+import unittest
+
+from canvas_brief import docmatch
+
+
+DOCS = [
+    {
+        "path": "/Users/x/School/GoogleDocs/Documents/Gold-Rush-Research-Notes.docx",
+        "title": "Gold Rush Research Notes",
+        "excerpt": "California gold rush miners 1849 travel routes and mining camps.",
+        "mtime": 100,
+    },
+    {
+        "path": "/Users/x/School/GoogleDocs/Documents/Science-Lab-Report-Draft.docx",
+        "title": "Science Lab Report Draft",
+        "excerpt": "Hypothesis, procedure, data table, conclusion for the density lab.",
+        "mtime": 200,
+    },
+    {
+        "path": "/Users/x/School/GoogleDocs/Slides/History-Presentation.pptx",
+        "title": "History Presentation",
+        "excerpt": "Slides about westward expansion and the gold rush economy.",
+        "mtime": 50,
+    },
+    {
+        "path": "/Users/x/School/scan.pdf",
+        "title": "scan",
+        "excerpt": "start of the art club meeting notes",
+        "mtime": 10,
+    },
+]
+
+
+class MatchTests(unittest.TestCase):
+    def test_title_hit_beats_body_hit(self):
+        found = docmatch.match(DOCS, "Gold Rush Research Notes", limit=3)
+        self.assertTrue(found)
+        self.assertEqual(found[0]["title"], "Gold Rush Research Notes")
+        self.assertGreater(found[0]["score"], 0)
+
+    def test_single_body_word_is_not_enough(self):
+        # "westward" appears only in the body of the presentation, so one weak
+        # hit must not drag the file in.
+        found = docmatch.match(DOCS, "westward", limit=3)
+        self.assertEqual(found, [])
+
+    def test_many_body_words_can_carry_a_match(self):
+        found = docmatch.match(DOCS, "density conclusion data", limit=3)
+        self.assertEqual([item["title"] for item in found], ["Science Lab Report Draft"])
+
+    def test_two_body_words_are_not_enough(self):
+        self.assertEqual(docmatch.match(DOCS, "density conclusion", limit=3), [])
+
+    def test_stopword_only_title_falls_back(self):
+        found = docmatch.match(DOCS, "Final Project", limit=3)
+        self.assertEqual(found, [])
+
+    def test_word_boundary(self):
+        # 'art' must not match inside 'start'.
+        self.assertFalse(docmatch._has("art", "start of the club"))
+        self.assertTrue(docmatch._has("art", "the art club"))
+        # Two body words are not enough on their own.
+        self.assertEqual(docmatch.match(DOCS, "art club", limit=3), [])
+
+    def test_snippet_is_trimmed(self):
+        found = docmatch.match(DOCS, "gold rush", limit=1)
+        snippet = found[0]["snippet"]
+        self.assertLessEqual(len(snippet), 200)
+
+
+class SearchTests(unittest.TestCase):
+    def test_all_words_required(self):
+        self.assertEqual(docmatch.search(DOCS, "gold density"), [])
+        found = docmatch.search(DOCS, "gold rush")
+        self.assertEqual(len(found), 2)
+        self.assertEqual(found[0]["title"], "Gold Rush Research Notes")
+
+    def test_short_query_returns_nothing(self):
+        self.assertEqual(docmatch.search(DOCS, ""), [])
+        self.assertEqual(docmatch.search(DOCS, "a"), [])
+
+    def test_one_word_search_still_works(self):
+        found = docmatch.search(DOCS, "density")
+        self.assertEqual([item["title"] for item in found], ["Science Lab Report Draft"])
+
+    def test_kind_labels(self):
+        found = docmatch.search(DOCS, "history presentation")
+        self.assertEqual(found[0]["kind"], "slides")
+
+    def test_count_indexed(self):
+        counts = docmatch.count_indexed(DOCS)
+        self.assertEqual(counts["doc"], 2)
+        self.assertEqual(counts["slides"], 1)
+        self.assertEqual(counts["pdf"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -156,6 +156,27 @@ class Api:
         with self._lock:
             return self._guard(run)
 
+    def search_docs(self, query: str) -> Dict[str, Any]:
+        """Search the local file index. Read-only, nothing leaves the Mac."""
+        def run() -> Dict[str, Any]:
+            conn = self._conn()
+            try:
+                return views.search_docs(conn, query)
+            finally:
+                conn.close()
+
+        return self._guard(run)
+
+    def reveal_doc(self, path: str) -> Dict[str, Any]:
+        def run() -> Dict[str, Any]:
+            conn = self._conn()
+            try:
+                return views.reveal_doc(conn, path)
+            finally:
+                conn.close()
+
+        return self._guard(run)
+
     # ------------------------------------------------------------- google
 
     def google_begin(self, client_id: str, client_secret: str) -> Dict[str, Any]:

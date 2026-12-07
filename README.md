@@ -173,6 +173,37 @@ exactly like deleted files, so the scanner classifies them explicitly and
 reports them as *"in Drive, not downloaded"* rather than deleting them. On this
 machine that was 6 files, including real coursework.
 
+### Matching files to assignments
+
+Indexing is only half the job. The dashboard now puts the student's **own
+files** on each assignment they plausibly belong to, and there is a search box
+for the whole library. Both are plain arithmetic over word hits in
+`canvas_brief/docmatch.py` — no model, no network:
+
+* a title word inside the **file name** is strong evidence (4 points)
+* a title word anywhere in the **extracted text** is weaker (1 point)
+
+Guard rails, each added after a real false positive:
+
+* one shared word is not enough — "Step 5: Artist Statement" was pulling in
+  every unrelated file containing "statement". Two distinct words are required
+  unless the assignment name is itself one distinctive word ("Macbeth").
+* body-only evidence needs **three** words, not two.
+* a number in the file name the assignment does not mention is a penalty —
+  "Step 6" should not surface a "Step 5" file for free.
+* matching is whole-word, so "art" never matches inside "start".
+
+Every chip shows the words that matched, so a wrong match is obvious rather
+than mysterious. Clicking a chip reveals the file in Finder; the app only ever
+touches paths it indexed itself.
+
+Measured on this machine's library (777 files):
+
+```
+dashboard build (incl. matching all open tasks)   0.05s
+keyword search over 777 files                     0.00s
+```
+
 The Settings file count includes them, so the number there matches what a rescan
 reports. Roughly:
 
