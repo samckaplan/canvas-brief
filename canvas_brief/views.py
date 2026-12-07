@@ -564,11 +564,14 @@ def settings(conn: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
         dir_details.append({"path": item, "exists": exists, "count": count})
 
     scan = store.get_meta(conn, "docs_scan") or {}
+    indexed_docs = store.doc_search_rows(conn)
 
     return {
         "canvas_url": cfg.get("canvas_base_url") or "",
         "docs_dirs": docs_dirs,
         "docs": dir_details,
+        "indexed": len(indexed_docs),
+        "indexed_kinds": docmatch.count_indexed(indexed_docs),
         "docs_rescan_minutes": int(cfg.get("docs_rescan_minutes", 0)),
         "last_scan": _scan_text(scan),
         "scan_new": int(scan.get("new", 0)),

@@ -406,6 +406,14 @@ async function loadSettings() {
 
   const docs = $("docsList");
   const details = data.docs || [];
+  const indexed = $("docsIndexed");
+  if (indexed) {
+    const kinds = data.indexed_kinds || {};
+    const parts = Object.keys(kinds).sort().map((k) => kinds[k] + " " + k);
+    indexed.textContent = data.indexed
+      ? data.indexed + " documents indexed and searchable" + (parts.length ? " · " + parts.join(", ") : "")
+      : "Nothing indexed yet — add a folder and rescan.";
+  }
   docs.innerHTML = details.length
     ? details.map((entry, index) => {
         const missing = !entry.exists;
