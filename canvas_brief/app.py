@@ -189,6 +189,17 @@ class Api:
         with self._lock:
             return self._guard(run)
 
+    def drive_status(self) -> Dict[str, Any]:
+        """Whether Drive is reachable and when it was last synced."""
+        def run() -> Dict[str, Any]:
+            conn = self._conn()
+            try:
+                return views.drive_status(conn, config.load())
+            finally:
+                conn.close()
+
+        return self._guard(run)
+
     def reveal_doc(self, path: str) -> Dict[str, Any]:
         def run() -> Dict[str, Any]:
             conn = self._conn()

@@ -129,9 +129,9 @@ function renderDashboard(data) {
 
   const library = data.library || {};
   if ($("docSearchHint") && library.indexed) {
-    const kinds = library.kinds || {};
-    const parts = Object.keys(kinds).sort().map((k) => kinds[k] + " " + k);
-    $("docSearchHint").textContent = library.indexed + " files indexed" + (parts.length ? " · " + parts.join(", ") : "");
+    const drive = library.drive || 0;
+    $("docSearchHint").textContent =
+      library.indexed.toLocaleString() + " files" + (drive ? " · " + drive.toLocaleString() + " on Drive" : "");
   }
 
   const recs = data.recommendations || [];
@@ -436,11 +436,18 @@ async function loadSettings() {
     const kinds = data.indexed_kinds || {};
     const parts = Object.keys(kinds).sort().map((k) => kinds[k] + " " + k);
     const drive = data.drive_links || 0;
-    indexed.textContent = data.indexed
+    const dstat = data.drive || {};
+    let text = data.indexed
       ? data.indexed + " files indexed and searchable" +
-        (drive ? " · " + drive + " are live Drive links (open in Google Drive)" : "") +
+        (drive ? " · " + drive.toLocaleString() + " are live Drive links (open in Google Drive)" : "") +
         (parts.length ? " · " + parts.join(", ") : "")
       : "Nothing indexed yet — add a folder and rescan.";
+    if (dstat.configured) {
+      text += dstat.mounted
+        ? " · Drive reachable" + (dstat.last_text ? ", synced " + dstat.last_text : "")
+        : " · Drive not reachable right now";
+    }
+    indexed.textContent = text;
   }
   docs.innerHTML = details.length
     ? details.map((entry, index) => {
@@ -673,6 +680,8 @@ function wireActions() {
         status.textContent = (result && result.error) || "Sync failed";
         toast(status.textContent);
       }
+      // One button should refresh everything, including Drive material.
+      await driveSyncOnce(false);
     } catch (error) {
       status.textContent = String(error);
     } finally {
@@ -763,17 +772,9 @@ function wireActions() {
     button.disabled = true;
     status.textContent = "Importing from Drive…";
     try {
-      const result = await bridge().ingest_documents();
-      if (result && result.ok) {
-        let text = result.copied + " copied";
-        if (result.skipped_cloud) text += " · " + result.skipped_cloud + " not downloaded";
-        if (result.new) text += " · " + result.new + " newly indexed";
-        status.textContent = text;
-        toast("Imported " + result.copied + " file(s) from Drive");
-        loadSettings();
-      } else {
-        status.textContent = (result && (result.reason || result.error)) || "Nothing to import";
-      }
+      await driveSyncOnce(true);
+      status.textContent = "Drive import finished";
+      loadSettings();
     } finally {
       button.disabled = false;
     }
@@ -912,26 +913,80 @@ async function init() {
     wireActions();
     wireSearch();
     window.__ready = true;
-    // Quietly pull any newly uploaded files out of the cloud folder into the
-    // local one. This is the only place it can happen automatically: launchd
-    // is refused the cloud mount, but the app runs in the user's session.
-    ingestInBackground();
+    // Pull Drive material in promptly, and keep it fresh while the window is
+    // open. This is the only place it can happen: launchd is refused the cloud
+    // mount, but the app runs in the user's session.
+    driveSyncLoop();
+    const driveEl = $("driveStatus");
+    if (driveEl && data.settings && data.settings.drive) {
+      driveEl.textContent = driveStatusText(data.settings.drive);
+    }
   } catch (error) {
     console.error(error);
     toast("Could not start: " + error);
   }
 }
 
-async function ingestInBackground() {
-  try {
-    const result = await bridge().ingest_documents();
-    if (result && result.ok && result.copied) {
-      toast("Imported " + result.copied + " new file(s) from Drive");
-      await loadDashboard();
-    }
-  } catch (error) {
-    console.error(error);
+/* ------------------------------------------------------------ drive sync */
+
+const DRIVE = {
+  retryMs: 5000,        // how long to wait between launch retries
+  deadlineMs: 90000,    // keep retrying the mount for up to 90s after launch
+  intervalMs: 5 * 60 * 1000,  // re-check every 5 minutes while the app is open
+  timer: null,
+  launchedAt: 0,
+};
+
+function driveStatusText(data) {
+  if (!data) return "unknown";
+  const n = (data.links || 0).toLocaleString();
+  if (!data.mounted) {
+    return data.configured ? "Drive not reachable" : "no Drive folder set";
   }
+  const when = data.last_text ? "· synced " + data.last_text.replace("today at ", "") : "";
+  return n + " files linked " + when;
+}
+
+async function driveSyncOnce(userInitiated) {
+  const result = await bridge().ingest_documents();
+  const el = $("driveStatus");
+  if (!result || (!result.ok && !result.ready)) {
+    if (el && userInitiated) el.textContent = (result && result.reason) || "Drive not reachable";
+    return { done: false, mounted: false };
+  }
+  const links = result.links || 0;
+  if (el) {
+    el.textContent = links.toLocaleString() + " files linked · just now";
+  }
+  // Tell the user when something actually changed, or when they asked.
+  if (result.copied) {
+    toast("Pulled " + result.copied + " new file(s) from Drive");
+  } else if (userInitiated) {
+    toast(links.toLocaleString() + " Google files linked");
+  }
+  if (result.copied || result.new) await loadDashboard();
+  return { done: true, mounted: true };
+}
+
+/* On launch: keep trying until the Drive mount comes up (it can lag behind
+   login), then settle into a slow periodic refresh for as long as the window
+   stays open. */
+async function driveSyncLoop() {
+  DRIVE.launchedAt = Date.now();
+  const attempt = async () => {
+    const outcome = await driveSyncOnce(false);
+    if (!outcome.done && Date.now() - DRIVE.launchedAt < DRIVE.deadlineMs) {
+      DRIVE.timer = setTimeout(attempt, DRIVE.retryMs);
+      return;
+    }
+    if (!outcome.done) {
+      const el = $("driveStatus");
+      if (el) el.textContent = "Drive not reachable";
+    }
+    clearInterval(DRIVE.timer);
+    DRIVE.timer = setInterval(() => { driveSyncOnce(false); }, DRIVE.intervalMs);
+  };
+  await attempt();
 }
 
 window.__ready = false;

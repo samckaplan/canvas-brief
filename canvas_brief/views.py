@@ -298,6 +298,7 @@ def dashboard(conn: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
         "library": {
             "indexed": len(docs),
             "kinds": docmatch.count_indexed(docs),
+            "drive": store.count_google_docs(conn),
         },
     }
 
@@ -613,6 +614,7 @@ def settings(conn: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
         "indexed": len(indexed_docs),
         "indexed_kinds": docmatch.count_indexed(indexed_docs),
         "drive_links": store.count_google_docs(conn),
+        "drive": drive_status(conn, cfg),
         "recovered": store.last_recovery(),
         "docs_rescan_minutes": int(cfg.get("docs_rescan_minutes", 0)),
         "last_scan": _scan_text(scan),
@@ -713,7 +715,27 @@ def ingest_documents(conn: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
     sources = [str(s) for s in (cfg.get("ingest_from") or [])]
     dest = cfg.get("ingest_to")
     if not sources:
-        return {"ok": False, "skipped": True, "reason": "no Drive folder configured"}
+        return {
+            "ok": False,
+            "skipped": True,
+            "reason": "no Drive folder configured",
+            "mounted": False,
+            "reachable": [],
+        }
+
+    # A FileProvider mount can take a few seconds to come up after login. Treat
+    # "none of the roots exist yet" as "not ready", not as "empty Drive", so the
+    # caller can retry rather than concluding there is nothing there.
+    reachable = [r for r in sources if Path(r).is_dir()]
+    if not reachable:
+        return {
+            "ok": False,
+            "ready": False,
+            "mounted": False,
+            "reason": "Drive is not mounted yet",
+            "sources": sources,
+            "links": 0,
+        }
 
     # 1. Google-native files -> links (always current, nothing downloaded).
     links = index_drive_links(conn, cfg)
@@ -723,6 +745,7 @@ def ingest_documents(conn: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
     failed = 0
     skipped_cloud = 0
     skipped_same = 0
+    error = ""
     if dest:
         try:
             result = ingest.copy_documents(
@@ -733,11 +756,29 @@ def ingest_documents(conn: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
             skipped_cloud = result.get("cloud_only", 0)
             skipped_same = result.get("unchanged", 0)
         except Exception as exc:  # noqa: BLE001
-            return {"ok": False, "error": str(exc), "links": links}
+            error = str(exc)
 
     scan = rescan_docs(conn, cfg) if (cfg.get("docs_dirs") or []) else {}
+
+    # Remember the outcome so the UI can show "Drive synced 12:03 · 1,179 links"
+    # without doing the work again just to display it.
+    store.set_meta(
+        conn,
+        "drive_sync",
+        {
+            "at": time.time(),
+            "links": links,
+            "copied": copied,
+            "reachable": reachable,
+            "ok": not error,
+        },
+    )
+
     return {
-        "ok": True,
+        "ok": not error,
+        "error": error or None,
+        "ready": True,
+        "mounted": True,
         "copied": copied,
         "skipped_same": skipped_same,
         "skipped_cloud": skipped_cloud,
@@ -745,6 +786,24 @@ def ingest_documents(conn: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
         "links": links,
         "scanned": scan.get("scanned"),
         "new": scan.get("new"),
+        "at": time.time(),
+    }
+
+
+def drive_status(conn: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """What the last Drive sync did, and whether Drive is reachable right now."""
+    sources = [str(s) for s in (cfg.get("ingest_from") or [])]
+    meta = store.get_meta(conn, "drive_sync") or {}
+    reachable = [r for r in sources if Path(r).is_dir()]
+    return {
+        "configured": bool(sources),
+        "mounted": bool(reachable),
+        "reachable": reachable,
+        "links": store.count_google_docs(conn),
+        "last_at": meta.get("at"),
+        "last_links": meta.get("links"),
+        "last_copied": meta.get("copied"),
+        "last_text": _scan_text({"at": meta.get("at")}) if meta.get("at") else None,
     }
 
 

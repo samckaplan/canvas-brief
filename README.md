@@ -230,6 +230,28 @@ The local-copy export path still exists (see below) and is useful for the
 handful of files that are not Google-native, but links are the default because
 they are the honest answer to the question.
 
+### Keeping it fresh when you open the app
+
+Reading the Drive folder is something only the **app** can do (a background
+`launchd` job is refused that mount), so the app does it on open and keeps
+doing it while the window is up:
+
+* on launch it retries every 5s for up to **90s** — a FileProvider mount can
+  lag behind login, and "the folder isn't there yet" must not be mistaken for
+  "your Drive is empty". The backend reports ``ready: false`` in that case so
+  the retry is driven by fact, not a timer guess;
+* once reachable, it re-checks every **5 minutes** for as long as the window
+  stays open, so a doc you create in the browser shows up without a restart;
+* **Refresh Canvas** and **Import from Drive** each run the same pass, so one
+  button updates everything;
+* the sidebar shows the state — `1,179 files linked · just now`, or
+  `Drive not reachable` — recorded in the database so it is visible even
+  before the first pass of a new launch.
+
+A full pass over this Drive (1,647 entries → 1,179 links) takes about
+**0.16s**, so the periodic check is effectively free.
+
+
 ### Matching files to assignments
 
 Indexing is only half the job. The dashboard now puts the student's **own
@@ -471,6 +493,6 @@ the missing list. Ambiguous past-due items are shown separately, muted.
 ```bash
 python3 -m venv .venv && .venv/bin/pip install pywebview
 python3 -m compileall canvas_brief
-python3 -m unittest discover -s tests -v      # 130 tests
+python3 -m unittest discover -s tests -v      # 135 tests
 python3 tools/make_icon.py                    # regenerate assets/AppIcon.icns
 ```
