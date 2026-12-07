@@ -6,6 +6,8 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
+from .priority import parse_when
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS courses (
     id TEXT PRIMARY KEY,
@@ -96,11 +98,7 @@ CREATE INDEX IF NOT EXISTS idx_sessions_start ON work_sessions(start_at);
 """
 
 
-def connect(path: Optional[Path] = None) -> sqlite3.Connection:
-    from .config import db_path
-
-    target = path or db_path()
-    target.parent.mkdir(parents=True, exist_ok=True)
+def _open(target: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(str(target), timeout=5.0)
     conn.row_factory = sqlite3.Row
     # WAL lets the app read while the scheduled job writes. busy_timeout makes a
@@ -109,6 +107,63 @@ def connect(path: Optional[Path] = None) -> sqlite3.Connection:
     conn.execute("PRAGMA busy_timeout=5000;")
     conn.execute("PRAGMA foreign_keys=ON;")
     return conn
+
+
+def _quarantine(target: Path) -> Optional[str]:
+    """Move a corrupt database aside so a fresh one can be created.
+
+    The bytes are preserved (renamed, never deleted): a corrupt file is already
+    unusable, but it is still the user's data and might be salvageable by hand.
+    The -wal and -shm sidecars must move with it or SQLite will try to replay a
+    journal that does not belong to the new file.
+    """
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    salvaged = target.with_name("{}.corrupt-{}".format(target.name, stamp))
+    # Two recoveries in the same second must not overwrite each other.
+    counter = 1
+    while salvaged.exists():
+        salvaged = target.with_name("{}.corrupt-{}-{}".format(target.name, stamp, counter))
+        counter += 1
+    try:
+        target.rename(salvaged)
+    except OSError:
+        return None
+    for suffix in ("-wal", "-shm"):
+        sidecar = Path(str(target) + suffix)
+        if sidecar.exists():
+            try:
+                sidecar.rename(str(salvaged) + suffix)
+            except OSError:
+                pass
+    return str(salvaged)
+
+
+# Set when connect() had to quarantine a corrupt database, so the UI can say so.
+_last_recovery: Optional[str] = None
+
+
+def last_recovery() -> Optional[str]:
+    """Path of a corrupt database moved aside during connect(), if any."""
+    return _last_recovery
+
+
+def connect(path: Optional[Path] = None) -> sqlite3.Connection:
+    from .config import db_path
+
+    global _last_recovery
+    target = path or db_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    _last_recovery = None
+    try:
+        return _open(target)
+    except sqlite3.DatabaseError:
+        # The file is not a usable database (truncated, overwritten, half a
+        # write). Rather than crash every command, move it aside and start over.
+        salvaged = _quarantine(target)
+        if salvaged is None:
+            raise
+        _last_recovery = salvaged
+        return _open(target)
 
 
 def init(conn: sqlite3.Connection) -> None:
@@ -418,22 +473,36 @@ def assignments_between(
 ) -> List[sqlite3.Row]:
     """Assignments due after `since`, oldest first.
 
-    No aggressive LIMIT here: an earlier version capped at 200 rows sorted
-    oldest-first, which silently dropped recent assignments off the end.
+    Filtering and ordering are done on *parsed* datetimes, not on the raw
+    strings. Comparing ISO strings works only while every timestamp shares one
+    format and offset; a naive value or a non-UTC offset would silently
+    mis-filter or mis-sort. Canvas sends UTC "Z" today, but the cost of parsing
+    a few hundred rows is nothing and the failure mode is invisible.
+
+    No aggressive LIMIT in SQL either: an earlier version capped rows sorted
+    oldest-first and silently dropped recent assignments off the end.
     """
-    sql = """
-        SELECT a.*, c.name AS course_name, c.current_score AS course_score
-        FROM assignments a
-        LEFT JOIN courses c ON c.id = a.course_id
-        WHERE a.due_at != ''
-    """
-    params: List[Any] = []
-    if since:
-        sql += " AND a.due_at >= ?"
-        params.append(since)
-    sql += " ORDER BY a.due_at ASC LIMIT ?"
-    params.append(limit)
-    return list(conn.execute(sql, params))
+    rows = list(
+        conn.execute(
+            """
+            SELECT a.*, c.name AS course_name, c.current_score AS course_score
+            FROM assignments a
+            LEFT JOIN courses c ON c.id = a.course_id
+            WHERE a.due_at != ''
+            """
+        )
+    )
+    since_dt = parse_when(since) if since else None
+    dated: List[Any] = []
+    for row in rows:
+        due = parse_when(row["due_at"])
+        if due is None:
+            continue
+        if since_dt is not None and due < since_dt:
+            continue
+        dated.append((due, row))
+    dated.sort(key=lambda item: item[0])
+    return [row for _due, row in dated[:limit]]
 
 
 def assignment_ids(conn: sqlite3.Connection) -> set:

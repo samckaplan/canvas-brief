@@ -79,6 +79,9 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         finally:
             check.close()
         print("docs indexed      {} (searchable: canvas-brief find <words>)".format(indexed))
+        recovered = store.last_recovery()
+        if recovered:
+            print("database          RECOVERED: a corrupt file was moved to {}".format(recovered))
     except Exception:  # noqa: BLE001 - doctor must never crash
         pass
 

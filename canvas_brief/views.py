@@ -572,6 +572,7 @@ def settings(conn: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
         "docs": dir_details,
         "indexed": len(indexed_docs),
         "indexed_kinds": docmatch.count_indexed(indexed_docs),
+        "recovered": store.last_recovery(),
         "docs_rescan_minutes": int(cfg.get("docs_rescan_minutes", 0)),
         "last_scan": _scan_text(scan),
         "scan_new": int(scan.get("new", 0)),

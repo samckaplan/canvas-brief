@@ -405,6 +405,18 @@ async function loadSettings() {
   }
 
   const docs = $("docsList");
+  const notice = $("recoveryNotice");
+  if (notice) {
+    if (data.recovered) {
+      notice.hidden = false;
+      notice.textContent =
+        "A damaged database was found and set aside (kept at " +
+        data.recovered +
+        "). A fresh one was created, so you may want to Refresh to repopulate it.";
+    } else {
+      notice.hidden = true;
+    }
+  }
   const details = data.docs || [];
   const indexed = $("docsIndexed");
   if (indexed) {
