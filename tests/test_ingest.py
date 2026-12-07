@@ -63,13 +63,30 @@ class TestIngest(unittest.TestCase):
         self.assertFalse((self.dest / "not-downloaded.pdf").exists())
 
     def test_existing_newer_file_is_left_alone(self):
+        # The local copy was edited and is newer than the cloud source: ingest
+        # must not clobber it.
         (self.source / "note.txt").write_text("from the cloud", encoding="utf-8")
         existing = self.dest / "note.txt"
         existing.write_text("edited locally, longer and newer", encoding="utf-8")
+        newer = os.path.getmtime(existing) + 3600
+        os.utime(existing, (newer, newer))
+
         result = ingest.copy_documents([str(self.source)], str(self.dest))
-        # Different size/mtime, so it copies over; the point is it never crashes
-        # and the destination stays readable.
-        self.assertTrue(existing.is_file())
+        self.assertEqual(result["copied"], 0)
+        self.assertEqual(result["newer_local"], 1)
+        self.assertEqual(existing.read_text(encoding="utf-8"), "edited locally, longer and newer")
+
+    def test_older_local_file_is_updated_from_the_cloud(self):
+        # The reverse: the local copy is stale, the cloud moved on -> refresh it.
+        (self.source / "note.txt").write_text("new cloud content", encoding="utf-8")
+        existing = self.dest / "note.txt"
+        existing.write_text("old", encoding="utf-8")
+        older = os.path.getmtime(existing) - 3600
+        os.utime(existing, (older, older))
+
+        result = ingest.copy_documents([str(self.source)], str(self.dest))
+        self.assertEqual(result["copied"], 1)
+        self.assertEqual(existing.read_text(encoding="utf-8"), "new cloud content")
 
     def test_missing_source_is_harmless(self):
         result = ingest.copy_documents([str(self.source / "nope")], str(self.dest))

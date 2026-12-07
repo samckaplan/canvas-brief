@@ -629,8 +629,16 @@ function wireActions() {
       const result = await bridge().refresh();
       if (result && result.ok) {
         const counts = result.counts || {};
-        status.textContent = "Updated just now";
-        toast("Synced " + (counts.assignments || 0) + " assignments");
+        const problems = result.problems || [];
+        if (problems.length) {
+          status.textContent = "Updated with " + problems.length + " warning(s)";
+          status.className = "hint warn";
+          toast("Synced, but " + problems.length + " step(s) failed: " + problems[0]);
+        } else {
+          status.textContent = "Updated just now";
+          status.className = "hint";
+          toast("Synced " + (counts.assignments || 0) + " assignments");
+        }
         await loadDashboard();
         if (state.view === "planner") await loadPlanner(state.week);
       } else {

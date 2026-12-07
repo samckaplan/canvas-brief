@@ -132,7 +132,11 @@ class Canvas:
                 self.rate_remaining = None
 
     def _paginate(self, path: str, params: Optional[Dict[str, Any]] = None) -> Iterator[Any]:
-        """Follow Canvas' Link-header pagination. Canvas caps pages at 100 items."""
+        """Follow Canvas' Link-header pagination. Canvas caps pages at 100 items.
+
+        Retries a page on 429/5xx with the same backoff as ``_request``: a long
+        sync is many pages, and one transient hiccup should not lose the rest.
+        """
         page_params: Dict[str, Any] = dict(params or {})
         page_params.setdefault("per_page", "100")
         url = self.base_url + path
@@ -144,18 +148,35 @@ class Canvas:
         pages = 0
         while url and pages < self.max_pages:
             pages += 1
-            request = urllib.request.Request(url, method="GET")
-            request.add_header("Authorization", "Bearer " + self._token)
-            request.add_header("Accept", "application/json")
-            request.add_header("User-Agent", USER_AGENT)
-            try:
-                with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                    headers = {k.lower(): v for k, v in response.getheaders()}
-                    raw = response.read()
-            except urllib.error.HTTPError as exc:
-                raise CanvasError(exc.code, str(exc.reason), url)
-            except urllib.error.URLError as exc:
-                raise CanvasError(0, "network error: {}".format(exc.reason), url)
+            raw = None
+            headers: Dict[str, str] = {}
+            for attempt in range(4):
+                request = urllib.request.Request(url, method="GET")
+                request.add_header("Authorization", "Bearer " + self._token)
+                request.add_header("Accept", "application/json")
+                request.add_header("User-Agent", USER_AGENT)
+                try:
+                    with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                        headers = {k.lower(): v for k, v in response.getheaders()}
+                        raw = response.read()
+                    break
+                except urllib.error.HTTPError as exc:
+                    page_headers = {
+                        k.lower(): v for k, v in (exc.headers.items() if exc.headers else [])
+                    }
+                    if exc.code == 429 or exc.code >= 500:
+                        wait = _retry_after(page_headers, attempt)
+                        self._log("retrying page in {:.1f}s after HTTP {}".format(wait, exc.code))
+                        time.sleep(wait)
+                        continue
+                    raise CanvasError(exc.code, str(exc.reason), url)
+                except urllib.error.URLError as exc:
+                    time.sleep(_retry_after({}, attempt))
+                    if attempt == 3:
+                        raise CanvasError(0, "network error: {}".format(exc.reason), url)
+                    continue
+            if raw is None:
+                raise CanvasError(0, "page failed after retries", url)
 
             self._note_rate(headers)
             if not raw:

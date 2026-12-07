@@ -405,7 +405,7 @@ def planner(conn: Any, cfg: Dict[str, Any], week_start: Optional[str] = None) ->
             start_date.strftime("%d %b"), (end_date - timedelta(days=1)).strftime("%d %b %Y")
         ),
         "prev": (start_date - timedelta(days=7)).isoformat(),
-        "next": start_date.isoformat(),
+        "next": (start_date + timedelta(days=7)).isoformat(),
         "days": days,
         "session_count": len(sessions),
         "last_sync": _last_sync_text(conn),
@@ -619,9 +619,15 @@ def save_settings(conn: Any, cfg: Dict[str, Any], payload: Dict[str, Any]) -> Di
             limit = 2000
         cfg["google_max_files"] = max(0, min(20000, limit))
     if "schedule_hour" in payload:
-        cfg["schedule_hour"] = max(0, min(23, int(payload["schedule_hour"])))
+        try:
+            cfg["schedule_hour"] = max(0, min(23, int(payload["schedule_hour"])))
+        except (TypeError, ValueError):
+            pass
     if "schedule_minute" in payload:
-        cfg["schedule_minute"] = max(0, min(59, int(payload["schedule_minute"])))
+        try:
+            cfg["schedule_minute"] = max(0, min(59, int(payload["schedule_minute"])))
+        except (TypeError, ValueError):
+            pass
     config.save(cfg)
     return {"ok": True}
 
@@ -669,8 +675,9 @@ def ingest_documents(conn: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "ok": True,
         "copied": result.get("copied", 0),
-        "skipped_same": result.get("skipped_same", 0),
-        "skipped_cloud": result.get("skipped_cloud", 0),
+        "skipped_same": result.get("unchanged", 0),
+        "skipped_cloud": result.get("cloud_only", 0),
+        "skipped_newer": result.get("newer_local", 0),
         "failed": len(result.get("failed") or []),
         "scanned": scan.get("scanned"),
         "new": scan.get("new"),

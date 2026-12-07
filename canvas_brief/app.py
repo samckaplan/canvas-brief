@@ -137,7 +137,13 @@ class Api:
             conn = self._conn()
             try:
                 result = views.refresh(conn, config.load())
-                return {"ok": True, "counts": result.get("counts", {})}
+                return {
+                    "ok": True,
+                    "counts": result.get("counts", {}),
+                    # Partial failures (a course that would not load, a folder
+                    # that could not be read) are reported, not swallowed.
+                    "problems": result.get("problems", []),
+                }
             finally:
                 conn.close()
 

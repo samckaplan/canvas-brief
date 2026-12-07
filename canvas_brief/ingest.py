@@ -39,6 +39,7 @@ def copy_documents(
     skipped_same = 0
     skipped_cloud = 0
     skipped_big = 0
+    skipped_newer = 0
     failed: List[str] = []
     seen = 0
 
@@ -82,14 +83,21 @@ def copy_documents(
                     relative = Path(name)
                 out = dest / relative
 
-                # Never overwrite something newer; only fill gaps.
+                # Never overwrite something newer; only fill gaps and update
+                # when the cloud really moved on.
                 if out.exists():
                     try:
                         existing = out.stat()
-                        if existing.st_size == stat.st_size and abs(
+                        same = existing.st_size == stat.st_size and abs(
                             existing.st_mtime - stat.st_mtime
-                        ) < 1.0:
+                        ) < 1.0
+                        if same:
                             skipped_same += 1
+                            continue
+                        # The local copy is strictly newer than the cloud one:
+                        # keep it rather than clobber a local edit.
+                        if existing.st_mtime > stat.st_mtime + 1.0:
+                            skipped_newer += 1
                             continue
                     except OSError:
                         pass
@@ -115,6 +123,7 @@ def copy_documents(
         "unchanged": skipped_same,
         "cloud_only": skipped_cloud,
         "too_large": skipped_big,
+        "newer_local": skipped_newer,
         "failed": failed,
         "destination": str(dest),
     }

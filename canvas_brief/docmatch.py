@@ -31,7 +31,7 @@ STOPWORDS = {
     "guide", "study", "practice", "page", "pages", "sheet", "template",
 }
 
-_WORD = re.compile(r"[a-z0-9]+")
+_WORD = re.compile(r"[^\W_]+", re.UNICODE)
 
 
 def terms(text: str) -> List[str]:

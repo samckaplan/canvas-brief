@@ -491,5 +491,33 @@ class TestIngestViaView(ViewTestCase):
         self.assertTrue(result.get("skipped"))
 
 
+class TestPlannerNavigation(ViewTestCase):
+    def test_next_week_advances(self):
+        # Regression: "next" used to return the current week's start, so the
+        # forward arrow did nothing.
+        first = views.planner(self.conn, self.cfg)
+        second = views.planner(self.conn, self.cfg, first["next"])
+        self.assertNotEqual(first["start"], second["start"])
+        self.assertLess(first["start"], second["start"])
+
+    def test_prev_then_next_is_identity(self):
+        first = views.planner(self.conn, self.cfg)
+        second = views.planner(self.conn, self.cfg, first["next"])
+        back = views.planner(self.conn, self.cfg, second["prev"])
+        self.assertEqual(back["start"], first["start"])
+
+    def test_start_is_a_monday(self):
+        from datetime import date
+
+        first = views.planner(self.conn, self.cfg)
+        self.assertEqual(date.fromisoformat(first["start"]).weekday(), 0)
+
+    def test_bad_week_start_falls_back(self):
+        result = views.planner(self.conn, self.cfg, "not-a-date")
+        from datetime import date
+
+        self.assertEqual(date.fromisoformat(result["start"]).weekday(), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

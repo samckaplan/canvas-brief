@@ -96,5 +96,46 @@ class SearchTests(unittest.TestCase):
         self.assertEqual(counts["pdf"], 1)
 
 
+class UnicodeTests(unittest.TestCase):
+    """A Spanish-class drive is full of accented file names."""
+
+    def test_accented_words_are_not_split(self):
+        self.assertEqual(
+            docmatch.terms("Día de acción de gracias"),
+            ["día", "acción", "gracias"],
+        )
+
+    def test_accented_title_matches_accented_file(self):
+        docs = [
+            {
+                "path": "/Users/x/School/Día-de-acción-de-gracias-plan.docx",
+                "title": "Día de acción de gracias plan",
+                "excerpt": "gracias acción día",
+                "mtime": 1,
+            }
+        ]
+        found = docmatch.match(docs, "Día de acción de gracias")
+        self.assertTrue(found)
+        self.assertEqual(found[0]["score"], 12)
+
+    def test_wrong_accent_is_a_different_word(self):
+        # "accion" and "acción" are different tokens; matching must not conflate
+        # them silently, but both should still be searchable on their own.
+        self.assertEqual(docmatch.terms("acción"), ["acción"])
+        self.assertEqual(docmatch.terms("accion"), ["accion"])
+
+    def test_search_finds_accented_content(self):
+        docs = [
+            {"path": "/x/resume.docx", "title": "résumé", "excerpt": "café", "mtime": 1}
+        ]
+        self.assertEqual(len(docmatch.search(docs, "café résumé")), 1)
+
+    def test_cjk_titles_do_not_crash(self):
+        docs = [{"path": "/x/考.docx", "title": "小考", "excerpt": "寒暄话", "mtime": 1}]
+        # Must not raise, whether or not it matches.
+        docmatch.match(docs, "4. 小考(寒暄话...)")
+        docmatch.search(docs, "小考")
+
+
 if __name__ == "__main__":
     unittest.main()

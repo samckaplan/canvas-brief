@@ -181,6 +181,11 @@ def run(
             counts["docs_new"] = len(report["new"])
             counts["docs_changed"] = len(report["changed"])
             counts["docs_removed"] = len(report["removed"])
+            # A folder that could not be read is a real problem: it means part
+            # of the library is invisible. Surface it instead of reporting a
+            # clean sync.
+            for detail in report.get("errors") or []:
+                problems.append("documents: {}".format(detail))
 
         # Google Docs are not files, so they never appear in a folder scan. If
         # the user connected Drive, export them here. Failures are recorded as
