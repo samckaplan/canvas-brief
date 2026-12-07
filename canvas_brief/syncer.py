@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional
@@ -35,7 +36,10 @@ def scan_documents(
     index = store.doc_index(conn)
     errors: List[str] = []
     cloud_only: List[str] = []
-    documents = drivescan.scan(dirs, index, errors=errors, cloud_only=cloud_only)
+    roots_ok: List[str] = []
+    documents = drivescan.scan(
+        dirs, index, errors=errors, cloud_only=cloud_only, roots_ok=roots_ok
+    )
     seen = {doc["path"] for doc in documents}
 
     new_files = [doc["path"] for doc in documents if doc["path"] not in index]
@@ -45,16 +49,16 @@ def scan_documents(
         if doc["path"] in index and index[doc["path"]].get("sha256") != doc["sha256"]
     ]
 
-    # Never prune when the walk was incomplete. A folder we could not read
-    # (denied by macOS privacy, unmounted cloud drive, network hiccup) looks
-    # exactly like a folder whose files were all deleted — but treating it that
-    # way would silently wipe the user's local document index. A cloud-only file
-    # counts as still present: it exists in Drive, just not on this disk.
-    removed: List[str] = []
-    if errors:
-        note("Documents: {} folder(s) unreadable — keeping existing index".format(len(errors)))
-    else:
-        removed = store.prune_docs(conn, seen | set(cloud_only))
+    # Prune only inside folders we fully read this time. A folder we could not
+    # read (denied by macOS privacy, unmounted cloud drive, network hiccup)
+    # looks exactly like one whose files were all deleted, and a cloud-only file
+    # exists in Drive even though it is not on this disk. Neither may be
+    # mistaken for a deletion.
+    removed = store.prune_docs(
+        conn,
+        seen | set(cloud_only),
+        scope_prefixes=[os.path.join(root, "") for root in roots_ok],
+    )
     store.upsert_docs(conn, documents)
 
     if cloud_only:

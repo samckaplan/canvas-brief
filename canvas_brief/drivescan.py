@@ -118,6 +118,7 @@ def scan(
     max_files: int = 5000,
     errors: Optional[List[str]] = None,
     cloud_only: Optional[List[str]] = None,
+    roots_ok: Optional[List[str]] = None,
 ) -> List[Dict[str, object]]:
     """Walk the given folders and return metadata + an excerpt for each document.
 
@@ -163,8 +164,12 @@ def scan(
             remember("{}: {}".format(root, exc))
             continue
         root_resolved = root.resolve()
+        root_failed = {"value": False}
 
         def on_walk_error(exc: OSError) -> None:
+            # A subfolder we could not descend into means this root was only
+            # partially scanned, so it must not be pruned against.
+            root_failed["value"] = True
             remember("{}: {}".format(getattr(exc, "filename", "?"), exc))
 
         for current, dirnames, filenames in os.walk(
@@ -245,6 +250,9 @@ def scan(
                 )
                 if on_doc is not None:
                     on_doc(results[-1])
+
+        if roots_ok is not None and not root_failed["value"]:
+            roots_ok.append(str(root))
 
     return results
 

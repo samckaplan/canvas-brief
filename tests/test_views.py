@@ -289,6 +289,44 @@ class TestRescan(ViewTestCase):
         self.assertEqual(report["scanned"], 1)
         self.assertTrue(report["new"][0].endswith("real.txt"))
 
+    def test_pruning_is_scoped_to_folders_that_were_readable(self):
+        # Two folders. One becomes unreadable. A file deleted from the readable
+        # one must still be pruned; rows under the unreadable one must survive.
+        from tempfile import TemporaryDirectory
+
+        other = TemporaryDirectory()
+        self.addCleanup(other.cleanup)
+        other_dir = Path(other.name)
+        (other_dir / "kept.pdf").write_text("content in the other folder", encoding="utf-8")
+        self.write("doomed.txt", "delete me")
+        self.cfg["docs_dirs"] = [str(self.docs_dir), str(other_dir)]
+        config.save(self.cfg)
+
+        syncer.scan_documents(self.conn, self.cfg)
+        self.assertEqual(store.counts(self.conn)["docs"], 2)
+
+        (self.docs_dir / "doomed.txt").unlink()
+
+        original = os.listdir
+
+        def deny(path, *args, **kwargs):
+            if str(path) == str(other_dir):
+                raise PermissionError(1, "Operation not permitted")
+            return original(path, *args, **kwargs)
+
+        os.listdir = deny
+        try:
+            report = syncer.scan_documents(self.conn, self.cfg)
+        finally:
+            os.listdir = original
+
+        self.assertEqual(len(report["removed"]), 1)
+        self.assertTrue(report["removed"][0].endswith("doomed.txt"))
+        # The unreadable folder's file is untouched.
+        remaining = [row["path"] for row in self.conn.execute("SELECT path FROM docs")]
+        self.assertEqual(len(remaining), 1)
+        self.assertTrue(remaining[0].endswith("kept.pdf"))
+
     def test_rescan_without_folders_reports_cleanly(self):
         self.cfg["docs_dirs"] = []
         config.save(self.cfg)

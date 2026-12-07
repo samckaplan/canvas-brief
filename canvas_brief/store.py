@@ -332,23 +332,38 @@ def count_google_docs(conn: sqlite3.Connection) -> int:
     return int(row[0]) if row else 0
 
 
-def prune_docs(conn: sqlite3.Connection, keep_paths: Any) -> List[str]:
+def prune_docs(
+    conn: sqlite3.Connection,
+    keep_paths: Any,
+    scope_prefixes: Optional[Any] = None,
+) -> List[str]:
     """Drop rows for files that no longer exist in the scanned folders.
 
     Without this, deleting or renaming a file on disk would leave a stale row
     behind forever, and the "changed" detection below would report a phantom
     change on the next run.
 
-    Rows with a URL-style scheme (gdrive://...) are exported Google documents,
-    not local files. They are never in a folder scan's results, so they must be
-    excluded here or every rescan would delete them.
+    Two safety rules:
+
+    * Rows with a URL-style scheme (gdrive://...) are exported Google documents,
+      not local files. They are never in a folder scan's results, so they are
+      excluded here or every rescan would delete them.
+    * When `scope_prefixes` is given, only rows under those folders are
+      considered. A folder that could not be read this time is simply left
+      alone, instead of being treated as emptied.
     """
     keep = set(keep_paths)
-    gone = [
-        row["path"]
-        for row in conn.execute("SELECT path FROM docs")
-        if row["path"] not in keep and "://" not in row["path"]
-    ]
+    # An empty list means "nothing was fully scanned" and must prune nothing.
+    # Only None means "no scoping requested".
+    prefixes = tuple(scope_prefixes) if scope_prefixes is not None else None
+    gone = []
+    for row in conn.execute("SELECT path FROM docs"):
+        path = row["path"]
+        if path in keep or "://" in path:
+            continue
+        if prefixes is not None and not path.startswith(prefixes):
+            continue
+        gone.append(path)
     if gone:
         conn.executemany("DELETE FROM docs WHERE path = ?", [(path,) for path in gone])
         conn.commit()
