@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from . import briefing as briefing_mod
-from . import config, docmatch, drivescan, render, store, syncer
+from . import config, docmatch, drivescan, render, store, syncer, views
 from .canvas import Canvas, CanvasError
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -283,6 +283,22 @@ def cmd_ingest(args: argparse.Namespace) -> int:
                 report["scanned"], len(report["new"]), len(report["changed"]), len(report["removed"])
             )
         )
+    return 0
+
+
+def cmd_export_ics(args: argparse.Namespace) -> int:
+    """Write the suggested work sessions to an .ics file. No calendar is touched."""
+    conn = store.connect()
+    store.init(conn)
+    try:
+        result = views.export_sessions(conn, config.load(), open_file=bool(args.open))
+    finally:
+        conn.close()
+    if not result.get("ok"):
+        print("export failed: {}".format(result.get("error")))
+        return 1
+    print("wrote {} session(s) to {}".format(result["count"], result["path"]))
+    print("Import it into Calendar when you're ready; nothing was added automatically.")
     return 0
 
 
@@ -658,6 +674,12 @@ def build_parser() -> argparse.ArgumentParser:
     find.add_argument("--limit", type=int, default=25)
     find.add_argument("--text", action="store_true", help="show a snippet from the file")
     find.set_defaults(func=cmd_find)
+
+    export_ics = sub.add_parser(
+        "export-ics", help="write suggested work sessions to an .ics file (nothing is added to a calendar)"
+    )
+    export_ics.add_argument("--open", action="store_true", help="also hand the file to the system")
+    export_ics.set_defaults(func=cmd_export_ics)
 
     ingest = sub.add_parser(
         "ingest", help="copy documents out of a synced cloud folder into a local one"

@@ -517,6 +517,32 @@ def dismiss_session(conn: Any, session_id: int) -> Dict[str, Any]:
     return {"ok": True}
 
 
+def export_sessions(conn: Any, cfg: Dict[str, Any], open_file: bool = False) -> Dict[str, Any]:
+    """Write the suggested work sessions to an .ics file.
+
+    The app never writes to Calendar itself. This is the deliberate, explicit
+    path the student takes when they *want* the sessions in their calendar;
+    everything else about sessions stays local.
+    """
+    from . import ics
+
+    sessions = store.list_sessions(conn)
+    if not sessions:
+        return {"ok": False, "error": "No work sessions to export yet. Suggest some first."}
+    document = ics.build(sessions)
+    target = config.home() / "Canvas-Brief-sessions.ics"
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(document, encoding="utf-8")
+    except OSError as exc:
+        return {"ok": False, "error": str(exc)}
+    if open_file:
+        # Hand it to the system so the student can import with one click. No
+        # calendar is modified without that confirmation.
+        subprocess.run(["open", str(target)], check=False)
+    return {"ok": True, "path": str(target), "count": len(sessions)}
+
+
 # --------------------------------------------------------------------- actions
 
 

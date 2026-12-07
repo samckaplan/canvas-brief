@@ -679,6 +679,23 @@ function wireActions() {
     }
   });
 
+  $("exportIcsBtn").addEventListener("click", async () => {
+    const button = $("exportIcsBtn");
+    button.disabled = true;
+    try {
+      // open_file=true hands the .ics to the system so it can be imported with
+      // one click; nothing is added to any calendar without that confirmation.
+      const result = await bridge().export_sessions(true);
+      if (result && result.ok) {
+        toast("Wrote " + result.count + " session(s) to an .ics file");
+      } else {
+        toast((result && result.error) || "Could not export sessions");
+      }
+    } finally {
+      button.disabled = false;
+    }
+  });
+
   $("saveCanvasBtn").addEventListener("click", async () => {
     const result = await bridge().save_settings({ canvas_url: $("canvasUrl").value });
     toast(result && result.ok ? "Canvas URL saved" : "Could not save");

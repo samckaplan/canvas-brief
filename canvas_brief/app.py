@@ -283,6 +283,21 @@ class Api:
 
         return self._guard(run)
 
+    def export_sessions(self, open_file: bool = False) -> Dict[str, Any]:
+        """Write the suggested sessions to an .ics the student can import.
+
+        Only ever a file plus (optionally) a system 'open'. Nothing is added to
+        a calendar without the student confirming it in the app that opens.
+        """
+        def run() -> Dict[str, Any]:
+            conn = self._conn()
+            try:
+                return views.export_sessions(conn, config.load(), open_file=bool(open_file))
+            finally:
+                conn.close()
+
+        return self._guard(run)
+
     def set_action(self, assignment_id: str, action: str) -> Dict[str, Any]:
         def run() -> Dict[str, Any]:
             conn = self._conn()
