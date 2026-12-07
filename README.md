@@ -372,7 +372,7 @@ Output, filed under `~/School/GoogleDocs`:
 The shortfall is files **shared with** the student rather than owned — those
 cannot be exported at all, only viewed. Duplicate exports (the same doc exported
 twice, or a "Copy of" that matches byte-for-byte) were removed by content hash
-before filing, leaving 743 distinct indexed documents.
+before filing, leaving 744 distinct indexed documents.
 
 **This is a one-time operation, not a nightly job**, because it depends on a
 signed-in browser window rather than a credential the scheduled job can hold.
