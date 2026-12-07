@@ -91,16 +91,40 @@ def discover(max_depth: int = 4) -> List[Dict[str, object]]:
 
 def scan(
     roots: Iterable[str],
-    known_hashes: Optional[Dict[str, str]] = None,
+    known: Optional[Dict[str, object]] = None,
     on_doc: Optional[Callable[[Dict[str, object]], None]] = None,
     max_files: int = 5000,
+    errors: Optional[List[str]] = None,
 ) -> List[Dict[str, object]]:
     """Walk the given folders and return metadata + an excerpt for each document.
 
-    Unchanged files (same sha256) are returned with excerpt '' so the caller can
-    skip re-extracting text on every run.
+    `known` maps path -> either a sha256 string (legacy) or a dict with
+    sha256/mtime/size. When a file's size and mtime still match the stored
+    record, its hash is reused and the file is not opened at all. That matters
+    for cloud folders: in Google Drive's streaming mode, reading a file pulls
+    it over the network, so re-hashing everything on every rescan would mean
+    re-downloading the whole folder each time. With this check a no-change
+    rescan is pure metadata.
+
+    Files whose content changed are returned with an excerpt; unchanged files
+    come back with excerpt '' so the caller keeps the previously extracted text.
+
+    `errors` is filled with any folder we could not enumerate (for example when
+    macOS privacy protection denies a background process access to a cloud
+    folder). The caller must treat a non-empty errors list as "this scan is
+    incomplete" and never as "these files were deleted".
     """
-    known = known_hashes or {}
+    prior_map: Dict[str, Dict[str, object]] = {}
+    for key, value in (known or {}).items():
+        if isinstance(value, dict):
+            prior_map[str(key)] = value
+        else:
+            prior_map[str(key)] = {"sha256": value, "mtime": None, "size": None}
+
+    def remember(message: str) -> None:
+        if errors is not None:
+            errors.append(message)
+
     results: List[Dict[str, object]] = []
     seen = 0
 
@@ -108,9 +132,21 @@ def scan(
         root = Path(root_text).expanduser()
         if not root.exists() or not root.is_dir():
             continue
+        try:
+            # An unreadable root looks identical to an empty one to os.walk.
+            # Probe it explicitly so we can tell the two apart.
+            os.listdir(str(root))
+        except OSError as exc:
+            remember("{}: {}".format(root, exc))
+            continue
         root_resolved = root.resolve()
 
-        for current, dirnames, filenames in os.walk(str(root), followlinks=False):
+        def on_walk_error(exc: OSError) -> None:
+            remember("{}: {}".format(getattr(exc, "filename", "?"), exc))
+
+        for current, dirnames, filenames in os.walk(
+            str(root), followlinks=False, onerror=on_walk_error
+        ):
             dirnames[:] = [
                 d
                 for d in dirnames
@@ -141,13 +177,25 @@ def scan(
                 except OSError:
                     continue
 
-                digest = _hash_file(path)
-                if not digest:
-                    continue
+                key = str(path)
+                prior = prior_map.get(key) or {}
+                unchanged = (
+                    prior.get("sha256")
+                    and prior.get("size") == stat.st_size
+                    and prior.get("mtime") is not None
+                    and abs(float(prior.get("mtime") or 0) - stat.st_mtime) < 0.001
+                )
+
+                if unchanged:
+                    digest = str(prior.get("sha256"))
+                else:
+                    digest = _hash_file(path)
+                    if not digest:
+                        continue
 
                 excerpt = ""
                 signals: List[str] = []
-                if known.get(str(path)) != digest:
+                if not unchanged:
                     text = docio.extract_text(path)
                     if text:
                         excerpt = text[:1200]
@@ -155,7 +203,7 @@ def scan(
 
                 results.append(
                     {
-                        "path": str(path),
+                        "path": key,
                         "title": path.stem,
                         "mtime": stat.st_mtime,
                         "size": stat.st_size,

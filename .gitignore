@@ -24,3 +24,6 @@ venv/
 dist/
 scratch-shots/
 assets/AppIcon.iconset/
+
+# Local scan scratch
+tmp/

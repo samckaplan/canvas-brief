@@ -32,6 +32,7 @@ def brief_path() -> Path:
 DEFAULTS: Dict[str, Any] = {
     "canvas_base_url": "",
     "docs_dirs": [],
+    "docs_rescan_minutes": 0,
     "urgent_hours": 48,
     "week_days": 7,
     "token_added_at": None,

@@ -12,6 +12,74 @@ class SyncError(Exception):
     pass
 
 
+def scan_documents(
+    conn: Any,
+    cfg: Dict[str, Any],
+    note: Optional[Callable[[str], None]] = None,
+) -> Dict[str, Any]:
+    """Rescan the configured folders and report what actually changed.
+
+    Unchanged files are re-hashed (cheap: sequential read) but their extracted
+    text is kept from the last run, so scanning a large folder repeatedly does
+    not re-parse every PDF. A file counts as changed only when its sha256 moves,
+    which ignores pure mtime churn from the sync client.
+
+    Returns lists, not counts, so the caller can show *which* files are new.
+    """
+    note = note or (lambda message: None)
+    dirs = [d for d in (cfg.get("docs_dirs") or []) if d]
+    if not dirs:
+        return {"scanned": 0, "new": [], "changed": [], "removed": [], "dirs": []}
+
+    note("Scanning documents (read-only)...")
+    index = store.doc_index(conn)
+    errors: List[str] = []
+    documents = drivescan.scan(dirs, index, errors=errors)
+    seen = {doc["path"] for doc in documents}
+
+    new_files = [doc["path"] for doc in documents if doc["path"] not in index]
+    changed_files = [
+        doc["path"]
+        for doc in documents
+        if doc["path"] in index and index[doc["path"]].get("sha256") != doc["sha256"]
+    ]
+
+    # Never prune when the walk was incomplete. A folder we could not read
+    # (denied by macOS privacy, unmounted cloud drive, network hiccup) looks
+    # exactly like a folder whose files were all deleted — but treating it that
+    # way would silently wipe the user's local document index.
+    removed: List[str] = []
+    if errors:
+        note("Documents: {} folder(s) unreadable — keeping existing index".format(len(errors)))
+    else:
+        removed = store.prune_docs(conn, seen)
+    store.upsert_docs(conn, documents)
+
+    report = {
+        "scanned": len(documents),
+        "new": sorted(new_files),
+        "changed": sorted(changed_files),
+        "removed": sorted(removed),
+        "dirs": dirs,
+        "errors": errors,
+    }
+    # Remember the outcome so Settings can show "last scan" without rescanning.
+    store.set_meta(
+        conn,
+        "docs_scan",
+        {
+            "at": time.time(),
+            "scanned": report["scanned"],
+            "new": len(report["new"]),
+            "changed": len(report["changed"]),
+            "removed": len(report["removed"]),
+            "errors": len(errors),
+            "error_detail": errors[:3],
+        },
+    )
+    return report
+
+
 def run(
     conn: Any,
     cfg: Dict[str, Any],
@@ -97,9 +165,11 @@ def run(
 
         docs_dirs = cfg.get("docs_dirs") or []
         if docs_dirs and not skip_docs:
-            note("Scanning documents (read-only)...")
-            documents = drivescan.scan(docs_dirs, store.doc_hashes(conn))
-            counts["docs"] = store.upsert_docs(conn, documents)
+            report = scan_documents(conn, cfg, note)
+            counts["docs"] = report["scanned"]
+            counts["docs_new"] = len(report["new"])
+            counts["docs_changed"] = len(report["changed"])
+            counts["docs_removed"] = len(report["removed"])
 
         config.mark_token_registered(cfg)
         cfg["last_sync_at"] = time.time()

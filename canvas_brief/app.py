@@ -140,6 +140,18 @@ class Api:
         with self._lock:
             return self._guard(run)
 
+    def rescan_docs(self) -> Dict[str, Any]:
+        """Rescan local document folders only. No Canvas traffic."""
+        def run() -> Dict[str, Any]:
+            conn = self._conn()
+            try:
+                return views.rescan_docs(conn, config.load())
+            finally:
+                conn.close()
+
+        with self._lock:
+            return self._guard(run)
+
     def suggest_sessions(self) -> Dict[str, Any]:
         def run() -> Dict[str, Any]:
             conn = self._conn()

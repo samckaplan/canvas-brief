@@ -181,17 +181,90 @@ def cmd_daily(args: argparse.Namespace) -> int:
     return cmd_brief(argparse.Namespace(output=None, open=False))
 
 
+def cmd_rescan(args: argparse.Namespace) -> int:
+    """Rescan local document folders only.
+
+    Deliberately does not contact Canvas: this is the job that can run every
+    few minutes without burning API calls or hitting rate limits. It detects
+    new, changed and deleted files, and reports them.
+    """
+    cfg = config.load()
+    conn = store.connect()
+    store.init(conn)
+    try:
+        if not (cfg.get("docs_dirs") or []):
+            print("no document folders configured (add one in Settings)")
+            return 0
+        report = syncer.scan_documents(conn, cfg, note=print if args.verbose else None)
+    finally:
+        conn.close()
+
+    print(
+        "rescan: {} files | new {} | changed {} | removed {}".format(
+            report["scanned"], len(report["new"]), len(report["changed"]), len(report["removed"])
+        )
+    )
+    if report.get("errors"):
+        print("WARNING: {} folder(s) could not be read; index left intact:".format(len(report["errors"])))
+        for message in report["errors"][:5]:
+            print("  ! {}".format(message))
+    for label, paths in (("new", report["new"]), ("changed", report["changed"]), ("removed", report["removed"])):
+        for path in paths:
+            print("  {}: {}".format(label, path))
+    return 0
+
+
+def _write_docs_plist(minutes: int, python: str, log_dir: Path) -> Path:
+    """A second launchd job that only rescans documents, on an interval."""
+    label = LAUNCH_AGENT_LABEL + ".docs"
+    target = Path.home() / "Library" / "LaunchAgents" / (label + ".plist")
+    plist = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>{label}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>{python}</string>
+    <string>-m</string>
+    <string>canvas_brief</string>
+    <string>rescan</string>
+  </array>
+  <key>WorkingDirectory</key><string>{root}</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PYTHONPATH</key><string>{root}</string>
+  </dict>
+  <key>StartInterval</key><integer>{seconds}</integer>
+  <key>StandardOutPath</key><string>{logs}/rescan.log</string>
+  <key>StandardErrorPath</key><string>{logs}/rescan.err</string>
+</dict>
+</plist>
+""".format(
+        label=label,
+        python=python,
+        root=REPO_ROOT,
+        seconds=int(minutes) * 60,
+        logs=log_dir,
+    )
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(plist, encoding="utf-8")
+    subprocess.run(["launchctl", "unload", str(target)], capture_output=True)
+    subprocess.run(["launchctl", "load", str(target)], capture_output=True)
+    return target
+
+
 def cmd_schedule(args: argparse.Namespace) -> int:
     plist_name = LAUNCH_AGENT_LABEL + ".plist"
     target = Path.home() / "Library" / "LaunchAgents" / plist_name
+    docs_target = Path.home() / "Library" / "LaunchAgents" / (LAUNCH_AGENT_LABEL + ".docs.plist")
 
     if args.remove:
-        if target.exists():
-            subprocess.run(["launchctl", "unload", str(target)], capture_output=True)
-            target.unlink()
-            print("removed {}".format(target))
-        else:
-            print("nothing scheduled")
+        for path in (target, docs_target):
+            if path.exists():
+                subprocess.run(["launchctl", "unload", str(path)], capture_output=True)
+                path.unlink()
+                print("removed {}".format(path))
         return 0
 
     hour = int(args.hour)
@@ -243,6 +316,16 @@ def cmd_schedule(args: argparse.Namespace) -> int:
         print("launchctl load failed: {}".format(result.stderr.strip()))
         return 1
     print("scheduled daily at {:02d}:{:02d} -> {}".format(hour, minute, target))
+
+    every = int(getattr(args, "docs_every", 0) or 0)
+    if every > 0:
+        docs_path = _write_docs_plist(every, python, log_dir)
+        print("rescanning documents every {} min -> {}".format(every, docs_path))
+    else:
+        if docs_target.exists():
+            subprocess.run(["launchctl", "unload", str(docs_target)], capture_output=True)
+            docs_target.unlink()
+            print("removed document rescan job")
     return 0
 
 
@@ -308,8 +391,19 @@ def build_parser() -> argparse.ArgumentParser:
     schedule = sub.add_parser("schedule", help="install the daily launchd job")
     schedule.add_argument("--hour", type=int, default=7)
     schedule.add_argument("--minute", type=int, default=30)
+    schedule.add_argument(
+        "--docs-every",
+        type=int,
+        default=0,
+        metavar="MINUTES",
+        help="also rescan document folders every N minutes (0 disables)",
+    )
     schedule.add_argument("--remove", action="store_true")
     schedule.set_defaults(func=cmd_schedule)
+
+    rescan = sub.add_parser("rescan", help="rescan local document folders only (no Canvas)")
+    rescan.add_argument("--verbose", action="store_true")
+    rescan.set_defaults(func=cmd_rescan)
 
     conf = sub.add_parser("config", help="view or change configuration")
     conf.add_argument("--base-url", help="e.g. school.instructure.com")

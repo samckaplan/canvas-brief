@@ -297,8 +297,11 @@ def upsert_docs(conn: sqlite3.Connection, docs: Iterable[Dict[str, Any]]) -> int
             mtime=excluded.mtime,
             size=excluded.size,
             sha256=excluded.sha256,
-            excerpt=excluded.excerpt,
-            signals=excluded.signals,
+            -- Unchanged files come back with excerpt '' and no signals (we did not
+            -- re-open them). Keep the text we already extracted rather than
+            -- blanking it; only replace when the content actually changed.
+            excerpt=CASE WHEN excluded.sha256 = docs.sha256 THEN docs.excerpt ELSE excluded.excerpt END,
+            signals=CASE WHEN excluded.sha256 = docs.sha256 THEN docs.signals ELSE excluded.signals END,
             updated_at=excluded.updated_at
         """,
         rows,
@@ -309,6 +312,33 @@ def upsert_docs(conn: sqlite3.Connection, docs: Iterable[Dict[str, Any]]) -> int
 
 def doc_hashes(conn: sqlite3.Connection) -> Dict[str, str]:
     return {row["path"]: row["sha256"] for row in conn.execute("SELECT path, sha256 FROM docs")}
+
+
+def doc_index(conn: sqlite3.Connection) -> Dict[str, Dict[str, Any]]:
+    """path -> {sha256, mtime, size}, so the scanner can skip unchanged files.
+
+    Passing mtime and size lets drivescan avoid re-reading (and, on a cloud
+    folder, re-downloading) files that have not moved.
+    """
+    return {
+        row["path"]: {"sha256": row["sha256"], "mtime": row["mtime"], "size": row["size"]}
+        for row in conn.execute("SELECT path, sha256, mtime, size FROM docs")
+    }
+
+
+def prune_docs(conn: sqlite3.Connection, keep_paths: Any) -> List[str]:
+    """Drop rows for files that no longer exist in the scanned folders.
+
+    Without this, deleting or renaming a file on disk would leave a stale row
+    behind forever, and the "changed" detection below would report a phantom
+    change on the next run.
+    """
+    keep = set(keep_paths)
+    gone = [row["path"] for row in conn.execute("SELECT path FROM docs") if row["path"] not in keep]
+    if gone:
+        conn.executemany("DELETE FROM docs WHERE path = ?", [(path,) for path in gone])
+        conn.commit()
+    return gone
 
 
 # ---------------------------------------------------------------------- meta

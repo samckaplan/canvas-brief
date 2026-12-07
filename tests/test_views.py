@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from canvas_brief import config, store, views
+from canvas_brief import config, store, syncer, views
 
 
 class ViewTestCase(unittest.TestCase):
@@ -191,6 +191,136 @@ class TestSessions(ViewTestCase):
         views.move_session(self.conn, session["id"], new_start)
         moved = [item for item in store.list_sessions(self.conn) if item["id"] == session["id"]][0]
         self.assertTrue(moved["start_at"].startswith("2030-01-02T17:00"))
+
+
+class TestRescan(ViewTestCase):
+    """The document rescan path: change detection, pruning, and Canvas isolation."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        from tempfile import TemporaryDirectory
+
+        self._docs = TemporaryDirectory()
+        self.docs_dir = Path(self._docs.name)
+        self.cfg["docs_dirs"] = [str(self.docs_dir)]
+        config.save(self.cfg)
+
+    def tearDown(self) -> None:
+        self._docs.cleanup()
+        super().tearDown()
+
+    def write(self, name: str, text: str) -> Path:
+        path = self.docs_dir / name
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def test_first_scan_reports_all_files_as_new(self):
+        self.write("syllabus.txt", "Final exam 2026-12-15")
+        self.write("hw.md", "Homework due 2026-12-09")
+        report = syncer.scan_documents(self.conn, self.cfg)
+        self.assertEqual(report["scanned"], 2)
+        self.assertEqual(len(report["new"]), 2)
+        self.assertEqual(report["changed"], [])
+
+    def test_rescan_without_changes_is_quiet(self):
+        self.write("syllabus.txt", "Final exam 2026-12-15")
+        syncer.scan_documents(self.conn, self.cfg)
+        report = syncer.scan_documents(self.conn, self.cfg)
+        self.assertEqual(report["new"], [])
+        self.assertEqual(report["changed"], [])
+        self.assertEqual(report["removed"], [])
+
+    def test_edit_is_detected_as_changed_not_new(self):
+        self.write("hw.md", "Homework 1 due 2026-12-09")
+        syncer.scan_documents(self.conn, self.cfg)
+        self.write("hw.md", "Homework 1 due 2026-12-09 plus extra credit")
+        report = syncer.scan_documents(self.conn, self.cfg)
+        self.assertEqual(report["new"], [])
+        self.assertEqual(len(report["changed"]), 1)
+        self.assertTrue(report["changed"][0].endswith("hw.md"))
+
+    def test_deleted_file_is_pruned(self):
+        victim = self.write("gone.txt", "temp")
+        self.write("keep.txt", "stay")
+        syncer.scan_documents(self.conn, self.cfg)
+        victim.unlink()
+        report = syncer.scan_documents(self.conn, self.cfg)
+        self.assertEqual(len(report["removed"]), 1)
+        self.assertEqual(store.counts(self.conn)["docs"], 1)
+
+    def test_rescan_records_scan_meta(self):
+        self.write("syllabus.txt", "hi")
+        syncer.scan_documents(self.conn, self.cfg)
+        meta = store.get_meta(self.conn, "docs_scan")
+        self.assertIsNotNone(meta)
+        self.assertEqual(meta["scanned"], 1)
+
+    def test_extracted_text_survives_a_no_change_rescan(self):
+        # The fast path returns excerpt '' for unchanged files; upsert must keep
+        # the text we already extracted instead of blanking it.
+        self.write("syllabus.txt", "Final exam 2026-12-15. Weeks 1-10.")
+        syncer.scan_documents(self.conn, self.cfg)
+        before = self.conn.execute("SELECT excerpt FROM docs").fetchone()["excerpt"]
+        self.assertTrue(before)
+
+        syncer.scan_documents(self.conn, self.cfg)
+        after = self.conn.execute("SELECT excerpt FROM docs").fetchone()["excerpt"]
+        self.assertEqual(before, after)
+
+    def test_changed_file_is_re_extracted(self):
+        import time as _time
+
+        self.write("syllabus.txt", "first version")
+        syncer.scan_documents(self.conn, self.cfg)
+        _time.sleep(0.02)
+        self.write("syllabus.txt", "second version with brand new content")
+        report = syncer.scan_documents(self.conn, self.cfg)
+        self.assertEqual(len(report["changed"]), 1)
+        after = self.conn.execute("SELECT excerpt FROM docs").fetchone()["excerpt"]
+        self.assertIn("brand new content", after)
+
+    def test_google_native_files_are_not_read(self):
+        # Native Docs/Sheets/Slides are not local files; Drive presents a
+        # pointer. The scanner must ignore them rather than choke.
+        self.write("report.gdoc", "https://docs.google.com/document/d/abc/edit")
+        self.write("sheet.gsheet", "https://docs.google.com/spreadsheets/d/xyz/edit")
+        self.write("real.txt", "actual content")
+        report = syncer.scan_documents(self.conn, self.cfg)
+        self.assertEqual(report["scanned"], 1)
+        self.assertTrue(report["new"][0].endswith("real.txt"))
+
+    def test_rescan_without_folders_reports_cleanly(self):
+        self.cfg["docs_dirs"] = []
+        config.save(self.cfg)
+        result = views.rescan_docs(self.conn, self.cfg)
+        self.assertFalse(result["ok"])
+        self.assertIn("No document folders", result["error"])
+
+    def test_unreadable_root_does_not_prune_the_index(self):
+        # A folder that exists but cannot be listed must NOT be mistaken for
+        # "every file was deleted". This was a real bug: launchd was denied
+        # access to the Google Drive mount and the index was wiped.
+        self.write("syllabus.txt", "Final exam 2026-12-15")
+        self.write("hw.md", "Homework due 2026-12-09")
+        syncer.scan_documents(self.conn, self.cfg)
+        self.assertEqual(store.counts(self.conn)["docs"], 2)
+
+        original = os.listdir
+
+        def deny(path, *args, **kwargs):
+            if str(path) == str(self.docs_dir):
+                raise PermissionError(1, "Operation not permitted")
+            return original(path, *args, **kwargs)
+
+        os.listdir = deny
+        try:
+            report = syncer.scan_documents(self.conn, self.cfg)
+        finally:
+            os.listdir = original
+
+        self.assertTrue(report["errors"])
+        self.assertEqual(report["removed"], [])
+        self.assertEqual(store.counts(self.conn)["docs"], 2)  # nothing lost
 
 
 class TestPrivacy(ViewTestCase):

@@ -322,14 +322,39 @@ async function loadSettings() {
   }
 
   const docs = $("docsList");
-  const dirs = data.docs_dirs || [];
-  docs.innerHTML = dirs.length
-    ? dirs.map((dir, index) =>
-        '<div class="doc-row">' +
-          '<span class="doc-path" title="' + esc(dir) + '">' + esc(dir) + "</span>" +
-          '<button class="btn tiny" data-remove-doc="' + index + '">Remove</button>' +
-        "</div>").join("")
+  const details = data.docs || [];
+  docs.innerHTML = details.length
+    ? details.map((entry, index) => {
+        const missing = !entry.exists;
+        const count = missing ? "folder missing" : (entry.count || 0) + " files";
+        return (
+          '<div class="doc-row' + (missing ? " missing" : "") + '">' +
+            '<span class="doc-path" title="' + esc(entry.path) + '">' + esc(entry.path) + "</span>" +
+            '<span class="doc-count">' + esc(count) + "</span>" +
+            '<button class="btn tiny" data-remove-doc="' + index + '">Remove</button>' +
+          "</div>"
+        );
+      }).join("")
     : '<div class="empty">No folders yet. Add the one holding your syllabi.</div>';
+
+  $("rescanEvery").value = data.docs_rescan_minutes || 0;
+  const lastScan = $("lastScan");
+  if (data.last_scan) {
+    const bits = [];
+    if (data.scan_new) bits.push(data.scan_new + " new");
+    if (data.scan_changed) bits.push(data.scan_changed + " changed");
+    let text = "Last scan " + data.last_scan + (bits.length ? " · " + bits.join(", ") : " · no changes");
+    if (data.scan_errors) {
+      text +=
+        " · ⚠ " + data.scan_errors + " folder unreadable (macOS privacy). " +
+        "Grant Full Disk Access to your Python to let the background scan read cloud folders.";
+    }
+    lastScan.textContent = text;
+    lastScan.className = data.scan_errors ? "hint warn" : "hint";
+  } else {
+    lastScan.textContent = "Not scanned yet.";
+    lastScan.className = "hint";
+  }
 
   const counts = data.counts || {};
   const rows = [
@@ -486,6 +511,41 @@ function wireActions() {
     const dirs = (state.settings.docs_dirs || []).concat([picked.path]);
     await bridge().save_settings({ docs_dirs: dirs });
     toast("Folder added");
+    loadSettings();
+  });
+
+  $("rescanBtn").addEventListener("click", async () => {
+    const button = $("rescanBtn");
+    const status = $("rescanStatus");
+    button.disabled = true;
+    status.textContent = "Scanning…";
+    try {
+      const result = await bridge().rescan_docs();
+      if (result && result.ok) {
+        const bits = [];
+        if (result.new) bits.push(result.new + " new");
+        if (result.changed) bits.push(result.changed + " changed");
+        if (result.removed) bits.push(result.removed + " removed");
+        let text = result.scanned + " files · " + (bits.length ? bits.join(", ") : "no changes");
+        if (result.errors && result.errors.length) {
+          text += " · " + result.errors.length + " folder unreadable";
+        }
+        status.textContent = text;
+        toast(bits.length ? "Found " + bits.join(", ") : "Everything up to date");
+      } else {
+        status.textContent = (result && result.error) || "Scan failed";
+        toast(status.textContent);
+      }
+    } finally {
+      button.disabled = false;
+      loadSettings();
+    }
+  });
+
+  $("applyRescanBtn").addEventListener("click", async () => {
+    await bridge().save_settings({ docs_rescan_minutes: Number($("rescanEvery").value) });
+    const result = await bridge().apply_schedule();
+    toast(result && result.ok ? "Rescan schedule updated" : "Could not update schedule");
     loadSettings();
   });
 

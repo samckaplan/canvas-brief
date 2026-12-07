@@ -44,6 +44,39 @@ def _fmt(due: Optional[datetime]) -> str:
     return _local(due).strftime("%a %d %b · %H:%M")
 
 
+def _scan_text(scan: Dict[str, Any]) -> Optional[str]:
+    moment = scan.get("at")
+    if not moment:
+        return None
+    try:
+        local = _local(datetime.fromtimestamp(float(moment), tz=timezone.utc))
+    except (TypeError, ValueError, OSError):
+        return None
+    today = _local(_now()).date()
+    if local.date() == today:
+        return "today at {}".format(local.strftime("%H:%M"))
+    return local.strftime("%d %b, %H:%M")
+
+
+def _count_docs(path: Path, limit: int = 20000) -> int:
+    """Count readable document files under a folder, cheaply.
+
+    Used only for display in Settings. Shares the scanner's extension list so
+    the number matches what a rescan would actually pick up.
+    """
+    from . import docs as docio
+
+    total = 0
+    for current, dirnames, filenames in os.walk(str(path)):
+        dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+        for name in filenames:
+            if Path(name).suffix.lower() in docio.DOC_EXTENSIONS:
+                total += 1
+                if total >= limit:
+                    return total
+    return total
+
+
 def _last_sync_text(conn: Any) -> Optional[str]:
     raw = store.get_meta(conn, "last_sync")
     if not raw:
@@ -450,9 +483,30 @@ def settings(conn: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
             }
         )
 
+    docs_dirs = [str(item) for item in (cfg.get("docs_dirs") or [])]
+    dir_details = []
+    for item in docs_dirs:
+        path = Path(item)
+        exists = path.is_dir()
+        count = 0
+        if exists:
+            try:
+                count = _count_docs(path)
+            except OSError:
+                count = 0
+        dir_details.append({"path": item, "exists": exists, "count": count})
+
+    scan = store.get_meta(conn, "docs_scan") or {}
+
     return {
         "canvas_url": cfg.get("canvas_base_url") or "",
-        "docs_dirs": cfg.get("docs_dirs") or [],
+        "docs_dirs": docs_dirs,
+        "docs": dir_details,
+        "docs_rescan_minutes": int(cfg.get("docs_rescan_minutes", 0)),
+        "last_scan": _scan_text(scan),
+        "scan_new": int(scan.get("new", 0)),
+        "scan_changed": int(scan.get("changed", 0)),
+        "scan_errors": int(scan.get("errors", 0)),
         "schedule_hour": int(cfg.get("schedule_hour", 7)),
         "schedule_minute": int(cfg.get("schedule_minute", 30)),
         "notify": bool(cfg.get("notify", True)),
@@ -478,6 +532,12 @@ def save_settings(conn: Any, cfg: Dict[str, Any], payload: Dict[str, Any]) -> Di
         cfg["docs_dirs"] = cleaned
     if "notify" in payload:
         cfg["notify"] = bool(payload["notify"])
+    if "docs_rescan_minutes" in payload:
+        try:
+            minutes = int(payload["docs_rescan_minutes"])
+        except (TypeError, ValueError):
+            minutes = 0
+        cfg["docs_rescan_minutes"] = max(0, min(24 * 60, minutes))
     if "schedule_hour" in payload:
         cfg["schedule_hour"] = max(0, min(23, int(payload["schedule_hour"])))
     if "schedule_minute" in payload:
@@ -486,8 +546,28 @@ def save_settings(conn: Any, cfg: Dict[str, Any], payload: Dict[str, Any]) -> Di
     return {"ok": True}
 
 
+def rescan_docs(conn: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """Rescan local folders from the app. Canvas is not contacted."""
+    if not (cfg.get("docs_dirs") or []):
+        return {"ok": False, "error": "No document folders configured yet."}
+    try:
+        report = syncer.scan_documents(conn, cfg)
+    except Exception as exc:  # noqa: BLE001 - report filesystem errors to the UI
+        return {"ok": False, "error": str(exc)}
+    return {
+        "ok": True,
+        "scanned": report["scanned"],
+        "new": len(report["new"]),
+        "changed": len(report["changed"]),
+        "removed": len(report["removed"]),
+        "errors": report.get("errors") or [],
+        "new_files": [Path(p).name for p in report["new"]][:20],
+        "changed_files": [Path(p).name for p in report["changed"]][:20],
+    }
+
+
 def apply_schedule(conn: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
-    """Rewrite the launchd plist. This is the only thing that touches the scheduler."""
+    """Rewrite the launchd plists. This is the only thing that touches the scheduler."""
     from . import cli
 
     try:
@@ -495,6 +575,7 @@ def apply_schedule(conn: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
             argparse.Namespace(
                 hour=int(cfg.get("schedule_hour", 7)),
                 minute=int(cfg.get("schedule_minute", 30)),
+                docs_every=int(cfg.get("docs_rescan_minutes", 0)),
                 remove=False,
             )
         )

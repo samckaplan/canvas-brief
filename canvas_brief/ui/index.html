@@ -187,7 +187,22 @@
         <h3>School documents</h3>
         <p class="muted">Read-only. Syllabi and PDFs are scanned locally for dates and topics.</p>
         <div class="doc-list" id="docsList"></div>
-        <button class="btn ghost" id="addFolderBtn">Add folder…</button>
+        <div class="row-inline">
+          <button class="btn ghost" id="addFolderBtn">Add folder…</button>
+          <button class="btn" id="rescanBtn">Rescan now</button>
+          <span class="hint" id="rescanStatus"></span>
+        </div>
+        <div class="divider"></div>
+        <label class="field inline">
+          <span>Rescan every</span>
+          <input type="number" id="rescanEvery" min="0" max="1440" step="5">
+          <span>minutes (0 = off)</span>
+        </label>
+        <div class="row-inline">
+          <button class="btn" id="applyRescanBtn">Apply</button>
+          <span class="hint">Runs in the background via launchd — no Canvas calls, just your folder.</span>
+        </div>
+        <p class="hint" id="lastScan"></p>
       </div>
 
       <div class="card">
