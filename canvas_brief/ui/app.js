@@ -980,8 +980,10 @@ async function driveSyncLoop() {
       return;
     }
     if (!outcome.done) {
+      // Give up retrying, but report the truth rather than guessing.
+      const status = await bridge().drive_status();
       const el = $("driveStatus");
-      if (el) el.textContent = "Drive not reachable";
+      if (el) el.textContent = driveStatusText(status);
     }
     clearInterval(DRIVE.timer);
     DRIVE.timer = setInterval(() => { driveSyncOnce(false); }, DRIVE.intervalMs);

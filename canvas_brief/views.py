@@ -740,6 +740,19 @@ def ingest_documents(conn: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
     # 1. Google-native files -> links (always current, nothing downloaded).
     links = index_drive_links(conn, cfg)
 
+    # A mount can exist but not be populated yet while Drive is still starting.
+    # Reporting "0 files" then would be wrong and would wipe the good status, so
+    # treat "was populated, now empty" as "not ready" and let the caller retry.
+    known = store.count_google_docs(conn)
+    if links == 0 and known > 0:
+        return {
+            "ok": False,
+            "ready": False,
+            "mounted": True,
+            "reason": "Drive has no files yet — it may still be starting",
+            "links": known,
+        }
+
     # 2. Everything else -> a local copy, when a destination is configured.
     copied = 0
     failed = 0

@@ -181,6 +181,23 @@ class DriveSyncContractTests(unittest.TestCase):
         self.assertFalse(status["mounted"])
         self.assertIsNone(status["last_at"])
 
+    def test_an_emptied_mount_is_not_reported_as_zero_files(self):
+        # Drive can be mounted but not populated yet while it starts. A pass that
+        # finds nothing then must NOT claim "0 files" and wipe the good status.
+        self._stub("Essay.gdoc", "DOCID")
+        views.ingest_documents(self.conn, {"ingest_from": [str(self.drive)]})
+        self.assertEqual(store.count_google_docs(self.conn), 1)
+
+        # Now the mount looks present but empty.
+        empty = Path(self._tmp.name) / "Empty Drive"
+        empty.mkdir()
+        result = views.ingest_documents(self.conn, {"ingest_from": [str(empty)]})
+        self.assertFalse(result["ok"])
+        self.assertFalse(result["ready"])
+        self.assertIn("starting", result["reason"])
+        # The previously indexed link is still there.
+        self.assertEqual(store.count_google_docs(self.conn), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -493,6 +493,6 @@ the missing list. Ambiguous past-due items are shown separately, muted.
 ```bash
 python3 -m venv .venv && .venv/bin/pip install pywebview
 python3 -m compileall canvas_brief
-python3 -m unittest discover -s tests -v      # 135 tests
+python3 -m unittest discover -s tests -v      # 136 tests
 python3 tools/make_icon.py                    # regenerate assets/AppIcon.icns
 ```
