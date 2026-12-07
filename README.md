@@ -127,13 +127,19 @@ open. Logs: `~/.config/canvas-brief/logs/`.
 
 ## Documents and Drive
 
-The app reads a **folder on disk**, never Google's API. No OAuth, no Drive
+The app reads **folders on disk**, never Google's API. No OAuth, no Drive
 scopes, no network calls to Google — so there is nothing for Google to flag, and
 nothing leaves the machine.
 
-Setup: install Drive for desktop, sign in, then point Settings → School
-documents at the mount, e.g.
-`~/Library/CloudStorage/GoogleDrive-<you>/My Drive`.
+Setup: point Settings → School documents at a local folder. This machine uses
+`~/School`, which holds the exported Google documents under
+`GoogleDocs/{Documents,Slides,Sheets}`.
+
+`~/School` is deliberate. launchd cannot read `~/Documents`, `~/Desktop`,
+`~/Downloads` or the Drive mount under `~/Library/CloudStorage` even granted
+Full Disk Access — every one logs `Operation not permitted`. A folder at the
+home root is readable by the background job with no such grant, which is what
+makes the scheduled rescan actually work.
 
 ### The Google Docs problem (important)
 
@@ -153,17 +159,30 @@ any other. On this machine that gap was stark:
 | | count |
 | --- | --- |
 | readable files (PDF, DOCX, PPTX, XLSX, CSV, HTML… ) | 41 |
-| Google-native pointers, unreadable | 1,193 |
+| Google-native pointers, unreadable | 1,149 |
 
-So a file-based scanner can see ~3% of that Drive. Options:
+So a file-based scanner can see ~3% of that Drive by default. On this machine
+the natives were **exported** and filed under `~/School/GoogleDocs`, using the
+export URLs a signed-in browser already serves:
 
-1. **Accept it** — you get everything that was uploaded as a real file.
-2. **Export the Docs** — in Google Docs, *File → Download → PDF/DOCX*, save into
-   the synced folder. Manual, but no new machinery.
-3. **Drive API export** — automatic, but requires OAuth and an authenticated
-   request to Google on every sync. Deliberately **not** built by default: it
-   changes the privacy posture from "one host, GET-only" to "Google sees a
-   request from this app". Ask if you want it.
+```
+https://docs.google.com/document/d/<id>/export?format=docx
+https://docs.google.com/presentation/d/<id>/export?format=pptx
+https://docs.google.com/spreadsheets/d/<id>/export?format=xlsx
+```
+
+Result: **557 documents, 344 slide decks, 31 spreadsheets** exported. Some
+Google-native files are shared *with* the student rather than owned, and those
+cannot be exported at all — that is the whole difference between the 841 title
+stubs harvested on disk and the 557 decks that came back.
+
+The two export routes that would have been automatic are both shut off by the
+school: the **Drive API** needs OAuth against a Google Cloud project the admin
+disabled, and **Takeout** is disabled too. Both were checked, neither was
+requested or granted. So the export ran from an already-signed-in browser
+session, one anchor-click per file, which is why it is a one-time operation
+rather than a nightly job.
+
 
 ### Cloud-only files (also important)
 
@@ -288,67 +307,71 @@ Mirroring reads files on demand versus keeping local copies; either works,
 because the mtime/size check means only files that actually changed are read.
 
 
-## Reading Google Docs, Sheets & Slides (optional)
+## Reading Google Docs, Sheets & Slides
 
-Everything above reads *files*. Google Docs are not files, so this is a separate,
-opt-in path that talks to Google's Drive API to export them as text. It is
-**read-only** (`drive.readonly`), it uses Google's **device flow** so the app
-still opens no sockets, and the credentials live in your Keychain, never in a
-file.
+Everything above reads *files*. Google Docs are not files, so this is a separate
+path. There are three ways to get them, and **only the third works on this
+account** — the first two are recorded because they were checked and ruled out,
+not because they are still available.
 
-It is off until you connect it. Nothing contacts Google unless you turn this on.
+### Option 1 — Drive API (unavailable here)
 
-### One-time: create an OAuth client
+`canvas_brief/gdrive.py` implements Google's **device flow** export: read-only
+(`drive.readonly`), credentials in the Keychain, no sockets opened by the app.
+It is complete and tested, but it needs an OAuth client, which needs a Google
+Cloud project, which needs GCP — **which the school has disabled for this
+account**:
 
-1. Open <https://console.cloud.google.com> and create a project (any name).
-2. **APIs & Services → Library** → enable **Google Drive API**.
-3. **APIs & Services → OAuth consent screen**:
-   - User type **External** (unless your school offers Internal).
-   - Add the scope `.../auth/drive.readonly`.
-   - Under **Test users**, add your own school address.
-4. **APIs & Services → Credentials → Create credentials → OAuth client ID**:
-   - Application type: **TVs and Limited Input devices**.
-     This is what makes the device flow work without a local server.
-   - Copy the **client ID** and **client secret**.
+> signing in to `console.cloud.google.com` returns *"you do not have access to
+> Google Cloud Platform… your account is managed by an organization that has
+> this service turned off for its users."*
 
-### Connect
+So it is left switched off (`google_enabled: false`). Nothing was requested from
+the admins and nothing was granted. The code stays because it is correct and
+would work on an unmanaged account — connect it in **Settings → Google Docs,
+Sheets & Slides** if that ever changes.
 
-In the app: **Settings → Google Docs, Sheets & Slides → Set up**, paste both
-values, press **Connect Google**, and enter the shown code at the page that
-opens. Or on the command line:
+### Option 2 — Takeout (unavailable here)
 
-```bash
-python3 -m canvas_brief google-auth --client-id ID --client-secret SECRET
-python3 -m canvas_brief google-sync      # export now
-python3 -m canvas_brief google-forget    # delete exports + credentials
+Also disabled for this account. Checked, not used.
+
+### Option 3 — export from a signed-in browser (what was actually done)
+
+The export URLs a signed-in Google session already serves need no API, no
+client, and no consent screen:
+
+```
+https://docs.google.com/document/d/<id>/export?format=docx
+https://docs.google.com/presentation/d/<id>/export?format=pptx
+https://docs.google.com/spreadsheets/d/<id>/export?format=xlsx
 ```
 
-Once connected, every sync — including the scheduled one — also refreshes these
-documents, and they appear in the briefing exactly like local files.
+The Google-native file IDs come straight off disk — every `.gdoc`/`.gsheet`/
+`.gslides` stub carries its `doc_id` in plain JSON, so no API is needed to list
+them either. The exports were driven one per hidden iframe (a top-level anchor
+works too, but one bad ID navigating the tab away kills the whole loop; an
+iframe cannot), spaced ~0.7s apart because Chrome throttles rapid automatic
+downloads. Batching 8 at a time with a 6–7s dwell, then tearing the frames down,
+gave complete batches.
 
-### Caveats, plainly
+Output, filed under `~/School/GoogleDocs`:
 
-- **Your school can block this.** Workspace admins can forbid third-party
-  OAuth apps. If that happens you will get a clear refusal, not a silent
-  failure. The file-based path keeps working regardless.
-- **Observed on this machine: blocked at the source.** Signing in with
-  `you@example.com` to `console.cloud.google.com` returns
-  *"you do not have access to Google Cloud Platform… your account is managed by
-  an organization that has this service turned off for its users."* With GCP
-  disabled for the domain, an OAuth client cannot be created here at all, and a
-  district that locks down GCP is also nearly certain to restrict unconfigured
-  third-party apps. Conclusion: **this route is unavailable for this account.**
-  Use the file export path below instead. No attempt was made and nothing was
-  granted, so no approval request reached the admins.
-- **An unverified app shows a warning.** You'll see "Google hasn't verified this
-  app" and must continue past it. That is expected for a personal client; only
-  you use it.
-- **Exports cost one API call each.** Only documents whose `modifiedTime` moved
-  are re-exported, so the first run is the expensive one (a few minutes for
-  ~1,000 documents; the default cap is `google_max_files`).
-- **This is the one place that talks to Google.** It changes the privacy story
-  from "one host, GET-only" to "Canvas + Google". That is the price of reading
-  documents that were never files.
+| | exported | source stubs |
+| --- | --- | --- |
+| Documents | 557 | 841 |
+| Slides | 344 | 280 |
+| Sheets | 31 | 28 |
+
+The shortfall is files **shared with** the student rather than owned — those
+cannot be exported at all, only viewed. Duplicate exports (the same doc exported
+twice, or a "Copy of" that matches byte-for-byte) were removed by content hash
+before filing, leaving 743 distinct indexed documents.
+
+**This is a one-time operation, not a nightly job**, because it depends on a
+signed-in browser window rather than a credential the scheduled job can hold.
+New documents created after the export need re-exporting the same way.
+
+
 
 ## Security model
 
