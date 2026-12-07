@@ -33,6 +33,8 @@ DEFAULTS: Dict[str, Any] = {
     "canvas_base_url": "",
     "docs_dirs": [],
     "docs_rescan_minutes": 0,
+    "ingest_from": [],
+    "ingest_to": "",
     "google_enabled": False,
     "google_max_files": 2000,
     "urgent_hours": 48,

@@ -181,6 +181,41 @@ def cmd_daily(args: argparse.Namespace) -> int:
     return cmd_brief(argparse.Namespace(output=None, open=False))
 
 
+def cmd_ingest(args: argparse.Namespace) -> int:
+    """Copy documents from a synced cloud folder into a local one.
+
+    The destination should be somewhere macOS does not protect (a home-root
+    folder), so the scheduled rescan can read it without any permission grant.
+    """
+    from . import ingest as ingest_mod
+
+    cfg = config.load()
+    sources = args.source or cfg.get("ingest_from") or []
+    if not sources:
+        print("Nothing to ingest. Pass --source /path, or set ingest_from in config.")
+        return 0
+    dest = args.dest or cfg.get("ingest_to") or str(Path.home() / "School")
+
+    result = ingest_mod.copy_documents(sources, dest, progress=print)
+    for message in result["failed"][:10]:
+        print("  ! {}".format(message))
+
+    # Index what we just copied, so the briefing reflects it immediately.
+    if not args.no_scan:
+        conn = store.connect()
+        store.init(conn)
+        try:
+            report = syncer.scan_documents(conn, cfg, note=print if args.verbose else None)
+        finally:
+            conn.close()
+        print(
+            "rescan: {} files | new {} | changed {} | removed {}".format(
+                report["scanned"], len(report["new"]), len(report["changed"]), len(report["removed"])
+            )
+        )
+    return 0
+
+
 def cmd_rescan(args: argparse.Namespace) -> int:
     """Rescan local document folders only.
 
@@ -511,6 +546,15 @@ def build_parser() -> argparse.ArgumentParser:
     rescan = sub.add_parser("rescan", help="rescan local document folders only (no Canvas)")
     rescan.add_argument("--verbose", action="store_true")
     rescan.set_defaults(func=cmd_rescan)
+
+    ingest = sub.add_parser(
+        "ingest", help="copy documents out of a synced cloud folder into a local one"
+    )
+    ingest.add_argument("--source", action="append", help="folder to copy from (repeatable)")
+    ingest.add_argument("--dest", help="local folder to copy into (default ~/School)")
+    ingest.add_argument("--no-scan", action="store_true", help="copy only, do not rescan")
+    ingest.add_argument("--verbose", action="store_true")
+    ingest.set_defaults(func=cmd_ingest)
 
     google_auth = sub.add_parser(
         "google-auth", help="connect Google Drive (exports Docs to text, read-only)"

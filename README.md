@@ -224,11 +224,38 @@ exactly like a folder whose files were all deleted. The scanner now aborts
 pruning whenever any root was unreadable, so a permission failure can never
 wipe the local index. There is a test for this.
 
-### Stream vs Mirror
+### Stream vs Mirror, and making it automatic
 
-Streaming reads files on demand (first scan downloads what it needs); Mirror
-keeps local copies. Either works — the mtime/size check above means only files
-that actually changed are read.
+Two facts decide everything here:
+
+1. A **launchd job is refused access to `~/Library/CloudStorage`**, and to
+   `~/Documents`, `~/Desktop`, `~/Downloads`. A home-root folder such as
+   `~/School` is not protected. Verified by probing each path from a scheduled
+   job.
+2. So a background rescan of a cloud folder sees nothing, **unless** you grant
+   Full Disk Access to the interpreter.
+
+That gives three ways to keep documents current:
+
+| Setup | Automatic? | What it needs |
+| --- | --- | --- |
+| Drive → **Mirror**, grant Full Disk Access | Yes, fully | one toggle + one grant |
+| Drive → Mirror, `canvas-brief ingest` | Semi | ingest must run from a trusted context |
+| Point `~/School` at manual exports | Yes | nothing |
+
+`ingest` copies documents out of a synced folder into a local one — skipping
+non-documents, files the cloud has not downloaded, and anything already current.
+Then the ordinary rescan indexes them. On this machine:
+
+```bash
+$ canvas-brief ingest
+ingest: 35 copied, 0 already current, 6 not downloaded, 0 too large
+rescan: 70 files | new 35 | changed 0 | removed 0
+```
+
+Mirroring reads files on demand versus keeping local copies; either works,
+because the mtime/size check means only files that actually changed are read.
+
 
 ## Reading Google Docs, Sheets & Slides (optional)
 
@@ -312,6 +339,7 @@ documents, and they appear in the briefing exactly like local files.
 | `brief` | Render `brief.html` (`--open`) |
 | `daily` | Sync then render — what the scheduler runs |
 | `rescan` | Rescan local document folders only — no Canvas calls |
+| `ingest` | Copy documents out of a cloud folder into a local one |
 | `schedule` | Install the launchd job; `--docs-every 30` adds a rescan timer |
 | `config` | `--base-url`, `--docs-dir`, `--show` |
 | `python -m canvas_brief.app` | Launch the window directly |
