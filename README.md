@@ -273,6 +273,15 @@ documents, and they appear in the briefing exactly like local files.
 - **Your school can block this.** Workspace admins can forbid third-party
   OAuth apps. If that happens you will get a clear refusal, not a silent
   failure. The file-based path keeps working regardless.
+- **Observed on this machine: blocked at the source.** Signing in with
+  `you@example.com` to `console.cloud.google.com` returns
+  *"you do not have access to Google Cloud Platform… your account is managed by
+  an organization that has this service turned off for its users."* With GCP
+  disabled for the domain, an OAuth client cannot be created here at all, and a
+  district that locks down GCP is also nearly certain to restrict unconfigured
+  third-party apps. Conclusion: **this route is unavailable for this account.**
+  Use the file export path below instead. No attempt was made and nothing was
+  granted, so no approval request reached the admins.
 - **An unverified app shows a warning.** You'll see "Google hasn't verified this
   app" and must continue past it. That is expected for a personal client; only
   you use it.
