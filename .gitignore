@@ -1,0 +1,21 @@
+# Local state — never commit
+config.json
+*.db
+*.db-wal
+*.db-shm
+brief.html
+briefs/
+logs/
+.env
+.env.*
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+
+# macOS
+.DS_Store
