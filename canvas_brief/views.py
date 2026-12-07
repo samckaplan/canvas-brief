@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from . import config, docmatch, store, syncer
+from . import config, docmatch, ingest, store, syncer
 from .priority import classify, hours_until, parse_when, score_item
 
 LOCAL_TZ = datetime.now().astimezone().tzinfo
@@ -644,6 +644,36 @@ def rescan_docs(conn: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
         "errors": report.get("errors") or [],
         "new_files": [Path(p).name for p in report["new"]][:20],
         "changed_files": [Path(p).name for p in report["changed"]][:20],
+    }
+
+
+def ingest_documents(conn: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """Copy new uploads from the cloud folder into the local one, then rescan.
+
+    This is the app-side counterpart of the ``ingest`` command. It matters
+    because the *launchd* job cannot read ``~/Library/CloudStorage`` — macOS
+    refuses it — but the app runs in the user's own session, where the Drive
+    mount is readable. So opening the app (or pressing Refresh) is what actually
+    pulls newly uploaded PDFs, DOCX, etc. into ``~/School``, where the scheduler
+    can then keep them indexed.
+    """
+    sources = [str(s) for s in (cfg.get("ingest_from") or [])]
+    dest = cfg.get("ingest_to")
+    if not sources or not dest:
+        return {"ok": False, "skipped": True, "reason": "no ingest folder configured"}
+    try:
+        result = ingest.copy_documents(sources, str(dest), max_files=int(cfg.get("google_max_files") or 2000))
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)}
+    scan = rescan_docs(conn, cfg) if (cfg.get("docs_dirs") or []) else {}
+    return {
+        "ok": True,
+        "copied": result.get("copied", 0),
+        "skipped_same": result.get("skipped_same", 0),
+        "skipped_cloud": result.get("skipped_cloud", 0),
+        "failed": len(result.get("failed") or []),
+        "scanned": scan.get("scanned"),
+        "new": scan.get("new"),
     }
 
 

@@ -299,7 +299,10 @@ That gives three ways to keep documents current:
 
 `ingest` copies documents out of a synced folder into a local one — skipping
 non-documents, files the cloud has not downloaded, and anything already current.
-Then the ordinary rescan indexes them. On this machine:
+Then the ordinary rescan indexes them. The app does the same thing
+automatically every time it opens (**Import from Drive** also runs it on demand):
+because the app runs in your session it *can* read the Drive mount, so opening
+it is what keeps `~/School` fed. On this machine:
 
 ```bash
 $ canvas-brief ingest
@@ -429,6 +432,6 @@ the missing list. Ambiguous past-due items are shown separately, muted.
 ```bash
 python3 -m venv .venv && .venv/bin/pip install pywebview
 python3 -m compileall canvas_brief
-python3 -m unittest discover -s tests -v      # 86 tests
+python3 -m unittest discover -s tests -v      # 88 tests
 python3 tools/make_icon.py                    # regenerate assets/AppIcon.icns
 ```

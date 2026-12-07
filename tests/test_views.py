@@ -461,5 +461,35 @@ class TestDocumentAttachment(ViewTestCase):
         self.assertIn("index", result["error"].lower())
 
 
+class TestIngestViaView(ViewTestCase):
+    def test_ingest_copies_into_local_folder_and_scans(self):
+        from pathlib import Path
+
+        cloud = Path(self._tmp.name) / "cloud"
+        local = Path(self._tmp.name) / "local"
+        (cloud / "Spanish").mkdir(parents=True)
+        (cloud / "Spanish" / "Mi Picasso.docx").write_bytes(b"PK\x03\x04notreally")
+        self.cfg["ingest_from"] = [str(cloud)]
+        self.cfg["ingest_to"] = str(local)
+        self.cfg["docs_dirs"] = [str(local)]
+
+        result = views.ingest_documents(self.conn, self.cfg)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["copied"], 1)
+        self.assertTrue((local / "Spanish" / "Mi Picasso.docx").exists())
+        self.assertGreaterEqual(result["scanned"], 1)
+
+        # Running again copies nothing new.
+        again = views.ingest_documents(self.conn, self.cfg)
+        self.assertEqual(again["copied"], 0)
+
+    def test_ingest_without_configuration_is_a_noop(self):
+        self.cfg.pop("ingest_to", None)
+        self.cfg["ingest_from"] = []
+        result = views.ingest_documents(self.conn, self.cfg)
+        self.assertFalse(result["ok"])
+        self.assertTrue(result.get("skipped"))
+
+
 if __name__ == "__main__":
     unittest.main()

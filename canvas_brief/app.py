@@ -167,6 +167,22 @@ class Api:
 
         return self._guard(run)
 
+    def ingest_documents(self) -> Dict[str, Any]:
+        """Pull new uploads from the cloud folder into the local one, then scan.
+
+        Runs in the user's session, where the Drive mount is readable — unlike
+        the launchd job, which macOS refuses. Copy-only; nothing is deleted.
+        """
+        def run() -> Dict[str, Any]:
+            conn = self._conn()
+            try:
+                return views.ingest_documents(conn, config.load())
+            finally:
+                conn.close()
+
+        with self._lock:
+            return self._guard(run)
+
     def reveal_doc(self, path: str) -> Dict[str, Any]:
         def run() -> Dict[str, Any]:
             conn = self._conn()

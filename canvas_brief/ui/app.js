@@ -704,6 +704,28 @@ function wireActions() {
     loadSettings();
   });
 
+  $("importDriveBtn").addEventListener("click", async () => {
+    const button = $("importDriveBtn");
+    const status = $("rescanStatus");
+    button.disabled = true;
+    status.textContent = "Importing from Drive…";
+    try {
+      const result = await bridge().ingest_documents();
+      if (result && result.ok) {
+        let text = result.copied + " copied";
+        if (result.skipped_cloud) text += " · " + result.skipped_cloud + " not downloaded";
+        if (result.new) text += " · " + result.new + " newly indexed";
+        status.textContent = text;
+        toast("Imported " + result.copied + " file(s) from Drive");
+        loadSettings();
+      } else {
+        status.textContent = (result && (result.reason || result.error)) || "Nothing to import";
+      }
+    } finally {
+      button.disabled = false;
+    }
+  });
+
   $("rescanBtn").addEventListener("click", async () => {
     const button = $("rescanBtn");
     const status = $("rescanStatus");
@@ -837,9 +859,25 @@ async function init() {
     wireActions();
     wireSearch();
     window.__ready = true;
+    // Quietly pull any newly uploaded files out of the cloud folder into the
+    // local one. This is the only place it can happen automatically: launchd
+    // is refused the cloud mount, but the app runs in the user's session.
+    ingestInBackground();
   } catch (error) {
     console.error(error);
     toast("Could not start: " + error);
+  }
+}
+
+async function ingestInBackground() {
+  try {
+    const result = await bridge().ingest_documents();
+    if (result && result.ok && result.copied) {
+      toast("Imported " + result.copied + " new file(s) from Drive");
+      await loadDashboard();
+    }
+  } catch (error) {
+    console.error(error);
   }
 }
 
