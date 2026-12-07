@@ -89,12 +89,35 @@ def discover(max_depth: int = 4) -> List[Dict[str, object]]:
     return found[:40]
 
 
+def is_cloud_placeholder(path: Path) -> bool:
+    """True for an item that is listed but not materialized on this disk.
+
+    Google Drive's FileProvider presents a not-yet-downloaded file as a
+    zero-length link with no target: os.readlink returns '' and os.stat raises
+    FileNotFoundError. It becomes a normal file once downloaded. We cannot read
+    it, but it is not gone — so it must never be treated as a deletion.
+    """
+    if path.is_dir():
+        return False
+    try:
+        path.stat()
+        return False
+    except FileNotFoundError:
+        try:
+            return path.is_symlink() and os.readlink(str(path)) == ""
+        except OSError:
+            return False
+    except OSError:
+        return False
+
+
 def scan(
     roots: Iterable[str],
     known: Optional[Dict[str, object]] = None,
     on_doc: Optional[Callable[[Dict[str, object]], None]] = None,
     max_files: int = 5000,
     errors: Optional[List[str]] = None,
+    cloud_only: Optional[List[str]] = None,
 ) -> List[Dict[str, object]]:
     """Walk the given folders and return metadata + an excerpt for each document.
 
@@ -162,6 +185,15 @@ def scan(
                     continue
 
                 path = Path(current) / name
+                key = str(path)
+
+                # Not downloaded from the cloud yet: report it, never call it a
+                # deletion, and do not let it abort the rest of the scan.
+                if is_cloud_placeholder(path):
+                    if cloud_only is not None:
+                        cloud_only.append(key)
+                    continue
+
                 try:
                     resolved = path.resolve()
                 except OSError:
@@ -177,7 +209,6 @@ def scan(
                 except OSError:
                     continue
 
-                key = str(path)
                 prior = prior_map.get(key) or {}
                 unchanged = (
                     prior.get("sha256")

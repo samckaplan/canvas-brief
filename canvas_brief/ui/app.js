@@ -344,6 +344,9 @@ async function loadSettings() {
     if (data.scan_new) bits.push(data.scan_new + " new");
     if (data.scan_changed) bits.push(data.scan_changed + " changed");
     let text = "Last scan " + data.last_scan + (bits.length ? " · " + bits.join(", ") : " · no changes");
+    if (data.scan_cloud) {
+      text += " · " + data.scan_cloud + " in Drive not downloaded";
+    }
     if (data.scan_errors) {
       text +=
         " · ⚠ " + data.scan_errors + " folder unreadable (macOS privacy). " +
@@ -527,6 +530,9 @@ function wireActions() {
         if (result.changed) bits.push(result.changed + " changed");
         if (result.removed) bits.push(result.removed + " removed");
         let text = result.scanned + " files · " + (bits.length ? bits.join(", ") : "no changes");
+        if (result.cloud_only) {
+          text += " · " + result.cloud_only + " in Drive not downloaded";
+        }
         if (result.errors && result.errors.length) {
           text += " · " + result.errors.length + " folder unreadable";
         }

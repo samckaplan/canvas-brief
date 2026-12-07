@@ -165,7 +165,28 @@ So a file-based scanner can see ~3% of that Drive. Options:
    changes the privacy posture from "one host, GET-only" to "Google sees a
    request from this app". Ask if you want it.
 
-### Why frequent rescans are cheap
+### Cloud-only files (also important)
+
+Drive's streaming mode lists files it has not downloaded as **zero-length
+links**: `os.readlink` returns `''` and `os.stat` fails with `ENOENT`. They look
+exactly like deleted files, so the scanner classifies them explicitly and
+reports them as *"in Drive, not downloaded"* rather than deleting them. On this
+machine that was 6 files, including real coursework.
+
+The Settings file count includes them, so the number there matches what a rescan
+reports. Roughly:
+
+```
+Settings shows:     41 files
+rescan reports:     35 read + 6 "not downloaded from Drive yet"  = 41
+```
+
+Forcing a download programmatically did **not** work: an `NSFileCoordinator`
+reading intent on the URL still raised `FileNotFoundError`. To make them local,
+either set Drive to **Mirror** (Preferences → Mirror files) or open each file
+once in Finder. Mirror is the better answer if you want everything.
+
+
 
 Hashing every file on every run would mean re-downloading the whole folder each
 time in Drive's *streaming* mode. Instead the scanner stores size + mtime per

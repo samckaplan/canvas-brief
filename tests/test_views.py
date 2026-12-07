@@ -323,6 +323,35 @@ class TestRescan(ViewTestCase):
         self.assertEqual(store.counts(self.conn)["docs"], 2)  # nothing lost
 
 
+    def test_cloud_only_placeholder_is_reported_and_never_pruned(self):
+        # Drive lists a not-yet-downloaded file as a zero-length link whose
+        # os.readlink is '' and whose stat fails. It must be reported as
+        # "in Drive, not downloaded" and, crucially, must not be deleted from
+        # the index after a real file is replaced by such a placeholder.
+        from canvas_brief.drivescan import is_cloud_placeholder
+
+        real = self.write("handout.pdf", "%PDF-1.4 fake syllabus content")
+        syncer.scan_documents(self.conn, self.cfg)
+        self.assertEqual(store.counts(self.conn)["docs"], 1)
+
+        # Simulate eviction: replace the file with a dangling, target-less link.
+        real.unlink()
+        os.symlink("", str(real))
+        self.assertTrue(is_cloud_placeholder(real))
+
+        report = syncer.scan_documents(self.conn, self.cfg)
+        self.assertEqual(len(report["cloud_only"]), 1)
+        self.assertEqual(report["removed"], [])
+        self.assertEqual(store.counts(self.conn)["docs"], 1)  # still indexed
+
+    def test_cloud_placeholder_helper_is_false_for_real_files(self):
+        from canvas_brief.drivescan import is_cloud_placeholder
+
+        real = self.write("real.txt", "content")
+        self.assertFalse(is_cloud_placeholder(real))
+        self.assertFalse(is_cloud_placeholder(self.docs_dir))  # directories
+
+
 class TestPrivacy(ViewTestCase):
     def test_open_url_is_restricted_to_canvas(self):
         self.assertTrue(

@@ -34,7 +34,8 @@ def scan_documents(
     note("Scanning documents (read-only)...")
     index = store.doc_index(conn)
     errors: List[str] = []
-    documents = drivescan.scan(dirs, index, errors=errors)
+    cloud_only: List[str] = []
+    documents = drivescan.scan(dirs, index, errors=errors, cloud_only=cloud_only)
     seen = {doc["path"] for doc in documents}
 
     new_files = [doc["path"] for doc in documents if doc["path"] not in index]
@@ -47,19 +48,24 @@ def scan_documents(
     # Never prune when the walk was incomplete. A folder we could not read
     # (denied by macOS privacy, unmounted cloud drive, network hiccup) looks
     # exactly like a folder whose files were all deleted — but treating it that
-    # way would silently wipe the user's local document index.
+    # way would silently wipe the user's local document index. A cloud-only file
+    # counts as still present: it exists in Drive, just not on this disk.
     removed: List[str] = []
     if errors:
         note("Documents: {} folder(s) unreadable — keeping existing index".format(len(errors)))
     else:
-        removed = store.prune_docs(conn, seen)
+        removed = store.prune_docs(conn, seen | set(cloud_only))
     store.upsert_docs(conn, documents)
+
+    if cloud_only:
+        note("Documents: {} file(s) not downloaded from Drive yet".format(len(cloud_only)))
 
     report = {
         "scanned": len(documents),
         "new": sorted(new_files),
         "changed": sorted(changed_files),
         "removed": sorted(removed),
+        "cloud_only": sorted(cloud_only),
         "dirs": dirs,
         "errors": errors,
     }
@@ -73,6 +79,7 @@ def scan_documents(
             "new": len(report["new"]),
             "changed": len(report["changed"]),
             "removed": len(report["removed"]),
+            "cloud_only": len(cloud_only),
             "errors": len(errors),
             "error_detail": errors[:3],
         },

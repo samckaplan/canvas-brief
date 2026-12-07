@@ -61,19 +61,31 @@ def _scan_text(scan: Dict[str, Any]) -> Optional[str]:
 def _count_docs(path: Path, limit: int = 20000) -> int:
     """Count readable document files under a folder, cheaply.
 
-    Used only for display in Settings. Shares the scanner's extension list so
-    the number matches what a rescan would actually pick up.
+    Used only for display in Settings. Applies the same extension list *and the
+    same skip rules* as drivescan, so the number shown matches what a rescan
+    would actually pick up (hidden files, Office lock files and the like are not
+    counted).
     """
     from . import docs as docio
+    from .drivescan import SKIP_DIRS, SKIP_SUFFIXES, is_cloud_placeholder
 
     total = 0
     for current, dirnames, filenames in os.walk(str(path)):
-        dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
         for name in filenames:
-            if Path(name).suffix.lower() in docio.DOC_EXTENSIONS:
-                total += 1
-                if total >= limit:
-                    return total
+            if name.startswith("~$") or name.startswith("."):
+                continue
+            suffix = Path(name).suffix.lower()
+            if suffix not in docio.DOC_EXTENSIONS or suffix in SKIP_SUFFIXES:
+                continue
+            # Count cloud-only items too, so the number matches what a rescan
+            # reports (it lists them as "not downloaded", not as missing).
+            entry = Path(current) / name
+            if not entry.is_file() and not is_cloud_placeholder(entry):
+                continue
+            total += 1
+            if total >= limit:
+                return total
     return total
 
 
@@ -507,6 +519,7 @@ def settings(conn: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
         "scan_new": int(scan.get("new", 0)),
         "scan_changed": int(scan.get("changed", 0)),
         "scan_errors": int(scan.get("errors", 0)),
+        "scan_cloud": int(scan.get("cloud_only", 0)),
         "schedule_hour": int(cfg.get("schedule_hour", 7)),
         "schedule_minute": int(cfg.get("schedule_minute", 30)),
         "notify": bool(cfg.get("notify", True)),
@@ -560,6 +573,7 @@ def rescan_docs(conn: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
         "new": len(report["new"]),
         "changed": len(report["changed"]),
         "removed": len(report["removed"]),
+        "cloud_only": len(report.get("cloud_only") or []),
         "errors": report.get("errors") or [],
         "new_files": [Path(p).name for p in report["new"]][:20],
         "changed_files": [Path(p).name for p in report["changed"]][:20],

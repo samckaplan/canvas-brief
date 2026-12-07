@@ -204,6 +204,12 @@ def cmd_rescan(args: argparse.Namespace) -> int:
             report["scanned"], len(report["new"]), len(report["changed"]), len(report["removed"])
         )
     )
+    if report.get("cloud_only"):
+        print(
+            "note: {} file(s) are in Drive but not downloaded to this Mac".format(
+                len(report["cloud_only"])
+            )
+        )
     if report.get("errors"):
         print("WARNING: {} folder(s) could not be read; index left intact:".format(len(report["errors"])))
         for message in report["errors"][:5]:
