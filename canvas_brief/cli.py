@@ -186,12 +186,66 @@ def cmd_brief(args: argparse.Namespace) -> int:
 # ------------------------------------------------------------------- schedule
 
 
+def _summarize(briefing: Dict[str, Any]) -> str:
+    """One short line for a notification: the single next thing, then counts."""
+    top = briefing.get("top") or []
+    overdue = int(briefing.get("overdue_count") or 0)
+    urgent = len(briefing.get("urgent") or [])
+    parts = []
+    if top:
+        first = top[0]
+        hours = first.get("hours")
+        when = ""
+        if hours is not None:
+            if hours < -48:
+                when = " ({:.0f}d late)".format(-hours / 24)
+            elif hours < 0:
+                when = " ({:.0f}h late)".format(-hours)
+            elif hours < 48:
+                when = " (in {:.0f}h)".format(hours)
+            else:
+                when = " (in {:.0f}d)".format(hours / 24)
+        parts.append("{}: {}{}".format(first.get("course") or "Next", first.get("title") or "", when))
+    tally = []
+    if overdue:
+        tally.append("{} overdue".format(overdue))
+    if urgent:
+        tally.append("{} due in 48h".format(urgent))
+    if tally:
+        parts.append(" · ".join(tally))
+    return " — ".join(parts) or "Nothing urgent right now."
+
+
 def cmd_daily(args: argparse.Namespace) -> int:
     """Sync then render. This is what the scheduled job runs."""
     code = cmd_sync(args)
     if code != 0:
         return code
-    return cmd_brief(argparse.Namespace(output=None, open=False))
+    code = cmd_brief(argparse.Namespace(output=None, open=False))
+    if code != 0:
+        return code
+
+    # The scheduled run is the one that has to reach the student, so it — not
+    # just the in-app Refresh — posts the reminder. Local only, no network.
+    cfg = config.load()
+    if not cfg.get("notify", True):
+        return 0
+    conn = store.connect()
+    store.init(conn)
+    try:
+        briefing = briefing_mod.assemble(conn, cfg)
+    finally:
+        conn.close()
+    message = _summarize(briefing)
+    script = "display notification {} with title {}".format(
+        json.dumps(message), json.dumps("Today's school work")
+    )
+    try:
+        subprocess.run(["osascript", "-e", script], capture_output=True, timeout=10)
+        print("notified: {}".format(message))
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return 0
 
 
 def cmd_ingest(args: argparse.Namespace) -> int:
