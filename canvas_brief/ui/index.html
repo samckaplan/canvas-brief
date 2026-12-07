@@ -206,6 +206,49 @@
       </div>
 
       <div class="card">
+        <h3>Google Docs, Sheets &amp; Slides</h3>
+        <p class="muted">
+          Google Docs are not files — the local scanner can't read them. With this
+          on, the app exports their text through Google's API, read-only, and folds
+          it into your briefing.
+        </p>
+        <div class="token-row">
+          <div>
+            <div class="token-label">Connection</div>
+            <div class="token-status" id="googleStatus">Checking…</div>
+          </div>
+          <button class="btn ghost" id="googleToggleBtn">Set up</button>
+        </div>
+
+        <div id="googleSetup" hidden>
+          <label class="field">
+            <span>OAuth client ID</span>
+            <input type="text" id="googleClientId" placeholder="…apps.googleusercontent.com" spellcheck="false" autocomplete="off">
+          </label>
+          <label class="field">
+            <span>OAuth client secret</span>
+            <input type="password" id="googleClientSecret" placeholder="GOCSPX-…" spellcheck="false" autocomplete="off">
+          </label>
+          <div class="row-inline">
+            <button class="btn" id="googleConnectBtn">Connect Google</button>
+            <span class="hint">Stored in your Keychain, never in a file.</span>
+          </div>
+          <div class="device-box" id="googleDevice" hidden>
+            <div class="device-code" id="googleCode">—</div>
+            <div class="hint">Enter that code at the page that just opened, then this window finishes on its own.</div>
+          </div>
+        </div>
+
+        <div class="divider"></div>
+        <div class="row-inline">
+          <button class="btn" id="googleSyncBtn">Export now</button>
+          <button class="btn ghost" id="googleDisconnectBtn">Disconnect</button>
+          <span class="hint" id="googleSyncStatus"></span>
+        </div>
+        <p class="hint" id="googleLast"></p>
+      </div>
+
+      <div class="card">
         <h3>Notifications</h3>
         <label class="switch-row">
           <input type="checkbox" id="notifyToggle">

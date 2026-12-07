@@ -326,15 +326,29 @@ def doc_index(conn: sqlite3.Connection) -> Dict[str, Dict[str, Any]]:
     }
 
 
+def count_google_docs(conn: sqlite3.Connection) -> int:
+    """How many exported Google documents are indexed (path scheme gdrive://)."""
+    row = conn.execute("SELECT COUNT(*) FROM docs WHERE path LIKE 'gdrive://%'").fetchone()
+    return int(row[0]) if row else 0
+
+
 def prune_docs(conn: sqlite3.Connection, keep_paths: Any) -> List[str]:
     """Drop rows for files that no longer exist in the scanned folders.
 
     Without this, deleting or renaming a file on disk would leave a stale row
     behind forever, and the "changed" detection below would report a phantom
     change on the next run.
+
+    Rows with a URL-style scheme (gdrive://...) are exported Google documents,
+    not local files. They are never in a folder scan's results, so they must be
+    excluded here or every rescan would delete them.
     """
     keep = set(keep_paths)
-    gone = [row["path"] for row in conn.execute("SELECT path FROM docs") if row["path"] not in keep]
+    gone = [
+        row["path"]
+        for row in conn.execute("SELECT path FROM docs")
+        if row["path"] not in keep and "://" not in row["path"]
+    ]
     if gone:
         conn.executemany("DELETE FROM docs WHERE path = ?", [(path,) for path in gone])
         conn.commit()

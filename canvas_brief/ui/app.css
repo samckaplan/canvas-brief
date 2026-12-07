@@ -274,6 +274,15 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-so
 .doc-row.missing { border-color: var(--hot); }
 .doc-row.missing .doc-count { color: var(--hot); }
 
+.device-box {
+  background: var(--bg); border: 1px solid var(--accent); border-radius: 10px;
+  padding: 14px; margin-top: 12px; text-align: center;
+}
+.device-code {
+  font: 600 26px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.14em; color: var(--accent); margin-bottom: 6px;
+}
+
 .switch-row { display: flex; align-items: center; gap: 9px; font-size: 13px; cursor: pointer; }
 .switch-row input { width: 15px; height: 15px; accent-color: var(--accent); }
 

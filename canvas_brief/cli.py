@@ -260,6 +260,107 @@ def _write_docs_plist(minutes: int, python: str, log_dir: Path) -> Path:
     return target
 
 
+def cmd_google_auth(args: argparse.Namespace) -> int:
+    """Connect Google Drive using the device flow. No local server, no port."""
+    from . import gdrive
+
+    client_id = (args.client_id or os.environ.get("CANVAS_BRIEF_GOOGLE_CLIENT_ID") or "").strip()
+    client_secret = (
+        args.client_secret or os.environ.get("CANVAS_BRIEF_GOOGLE_CLIENT_SECRET") or ""
+    ).strip()
+    if not client_id or not client_secret:
+        print("Need an OAuth client id and secret from a Google Cloud project.")
+        print("See README -> 'Reading Google Docs'. Then either pass them:")
+        print("  canvas-brief google-auth --client-id ID --client-secret SECRET")
+        print("or set CANVAS_BRIEF_GOOGLE_CLIENT_ID / CANVAS_BRIEF_GOOGLE_CLIENT_SECRET.")
+        return 2
+
+    try:
+        device = gdrive.request_device_code(client_id)
+    except gdrive.GoogleError as exc:
+        print("Could not start Google sign-in: {}".format(exc))
+        return 1
+
+    url = device.get("verification_url") or device.get("verification_uri") or "https://google.com/device"
+    code = device.get("user_code") or ""
+    print()
+    print("  1. Open:  {}".format(url))
+    print("  2. Enter: {}".format(code))
+    print()
+    print("Waiting for you to approve...")
+
+    try:
+        payload = gdrive.poll_for_token(
+            client_id,
+            client_secret,
+            device["device_code"],
+            interval=int(device.get("interval") or 5),
+            expires_in=int(device.get("expires_in") or 1800),
+            on_notice=lambda message: print(message),
+        )
+    except gdrive.GoogleError as exc:
+        print("Sign-in failed: {}".format(exc))
+        return 1
+
+    refresh = payload.get("refresh_token")
+    if not refresh:
+        print("Google did not return a refresh token. Try again and approve fresh access.")
+        return 1
+
+    gdrive.save_credentials(
+        {"client_id": client_id, "client_secret": client_secret, "refresh_token": refresh}
+    )
+    print("Connected. Credentials are in your Keychain (service '{}').".format(
+        gdrive.GOOGLE_KEYCHAIN_SERVICE
+    ))
+
+    cfg = config.load()
+    if not cfg.get("google_enabled"):
+        cfg["google_enabled"] = True
+        config.save(cfg)
+        print("Google export enabled for future syncs.")
+    return 0
+
+
+def cmd_google_sync(args: argparse.Namespace) -> int:
+    from . import gdrive
+
+    conn = store.connect()
+    store.init(conn)
+    try:
+        result = gdrive.sync(conn, config.load(), progress=print, max_files=args.limit or None)
+    except gdrive.GoogleError as exc:
+        print("google sync failed: {}".format(exc))
+        return 1
+    finally:
+        conn.close()
+
+    print(
+        "google: {} documents | {} exported | {} unchanged".format(
+            result["total"], result["exported"], result["unchanged"]
+        )
+    )
+    for message in result["failed"][:10]:
+        print("  ! {}".format(message))
+    return 0
+
+
+def cmd_google_forget(args: argparse.Namespace) -> int:
+    from . import gdrive
+
+    conn = store.connect()
+    store.init(conn)
+    try:
+        removed = gdrive.forget(conn)
+    finally:
+        conn.close()
+    cfg = config.load()
+    cfg["google_enabled"] = False
+    config.save(cfg)
+    print("removed {} exported document(s); credentials deleted from Keychain".format(removed))
+    return 0
+
+
 def cmd_schedule(args: argparse.Namespace) -> int:
     plist_name = LAUNCH_AGENT_LABEL + ".plist"
     target = Path.home() / "Library" / "LaunchAgents" / plist_name
@@ -410,6 +511,22 @@ def build_parser() -> argparse.ArgumentParser:
     rescan = sub.add_parser("rescan", help="rescan local document folders only (no Canvas)")
     rescan.add_argument("--verbose", action="store_true")
     rescan.set_defaults(func=cmd_rescan)
+
+    google_auth = sub.add_parser(
+        "google-auth", help="connect Google Drive (exports Docs to text, read-only)"
+    )
+    google_auth.add_argument("--client-id")
+    google_auth.add_argument("--client-secret")
+    google_auth.set_defaults(func=cmd_google_auth)
+
+    google_sync = sub.add_parser("google-sync", help="export Google Docs/Sheets/Slides now")
+    google_sync.add_argument("--limit", type=int, default=0)
+    google_sync.set_defaults(func=cmd_google_sync)
+
+    google_forget = sub.add_parser(
+        "google-forget", help="delete exported Google documents and credentials"
+    )
+    google_forget.set_defaults(func=cmd_google_forget)
 
     conf = sub.add_parser("config", help="view or change configuration")
     conf.add_argument("--base-url", help="e.g. school.instructure.com")

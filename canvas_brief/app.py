@@ -63,6 +63,10 @@ class Api:
     def __init__(self) -> None:
         self.window: Optional[Any] = None
         self._lock = threading.Lock()
+        # Google device-flow state, kept in memory only while signing in.
+        self._google_pending: Optional[Dict[str, Any]] = None
+        self._google_client_id = ""
+        self._google_client_secret = ""
 
     # Each call opens its own SQLite connection. Cheap with WAL, and it keeps
     # the bridge thread-safe without sharing a connection across threads.
@@ -146,6 +150,60 @@ class Api:
             conn = self._conn()
             try:
                 return views.rescan_docs(conn, config.load())
+            finally:
+                conn.close()
+
+        with self._lock:
+            return self._guard(run)
+
+    # ------------------------------------------------------------- google
+
+    def google_begin(self, client_id: str, client_secret: str) -> Dict[str, Any]:
+        result = self._guard(views.google_begin, client_id, client_secret)
+        if isinstance(result, dict) and result.get("ok"):
+            # Held in memory only, for the few minutes the sign-in takes. The
+            # client id/secret are only persisted (to Keychain) on success.
+            self._google_pending = result
+            self._google_client_id = (client_id or "").strip()
+            self._google_client_secret = (client_secret or "").strip()
+        return result
+
+    def google_finish(self) -> Dict[str, Any]:
+        pending = getattr(self, "_google_pending", None)
+        if not pending:
+            return {"ok": False, "error": "Start the Google connect step first."}
+        client_id = getattr(self, "_google_client_id", "")
+        client_secret = getattr(self, "_google_client_secret", "")
+        result = self._guard(
+            views.google_finish,
+            client_id,
+            client_secret,
+            pending.get("device_code", ""),
+            int(pending.get("interval") or 5),
+            int(pending.get("expires_in") or 1800),
+        )
+        if isinstance(result, dict) and result.get("ok"):
+            self._google_pending = None
+            self._google_client_id = ""
+            self._google_client_secret = ""
+        return result
+
+    def google_sync(self) -> Dict[str, Any]:
+        def run() -> Dict[str, Any]:
+            conn = self._conn()
+            try:
+                return views.google_sync_now(conn, config.load())
+            finally:
+                conn.close()
+
+        with self._lock:
+            return self._guard(run)
+
+    def google_disconnect(self) -> Dict[str, Any]:
+        def run() -> Dict[str, Any]:
+            conn = self._conn()
+            try:
+                return views.google_disconnect(conn, config.load())
             finally:
                 conn.close()
 

@@ -380,6 +380,95 @@ async function loadSettings() {
     '<div class="data-row"><span class="label">Records</span><span class="path">' +
       rows.map(([label, value]) => label + ": " + value).join(" · ") +
     "</span><span class=\"size\"></span></div>";
+
+  renderGoogle(data.google || {});
+}
+
+/* ------------------------------------------------------------------- google */
+
+function renderGoogle(google) {
+  const status = $("googleStatus");
+  state.google = google;
+
+  if (google.connected) {
+    status.textContent =
+      "Connected · " + (google.exported || 0) + " documents exported";
+    status.className = "token-status ok";
+  } else if (google.enabled) {
+    status.textContent = "Enabled, but not connected";
+    status.className = "token-status warn";
+  } else {
+    status.textContent = "Not connected";
+    status.className = "token-status bad";
+  }
+
+  $("googleToggleBtn").textContent = google.connected ? "Reconnect" : "Set up";
+  $("googleDisconnectBtn").disabled = !google.connected;
+  $("googleSyncBtn").disabled = !google.connected;
+
+  const last = $("googleLast");
+  if (google.last_at) {
+    last.textContent =
+      "Last export " + google.last_at + " · " + (google.last_total || 0) +
+      " found, " + (google.last_exported || 0) + " updated" +
+      (google.last_failed ? ", " + google.last_failed + " failed" : "");
+  } else if (google.connected) {
+    last.textContent = "No export has run yet — press Export now.";
+  } else {
+    last.textContent = "";
+  }
+}
+
+async function connectGoogle() {
+  const id = $("googleClientId").value.trim();
+  const secret = $("googleClientSecret").value.trim();
+  if (!id || !secret) { toast("Paste your client ID and secret first"); return; }
+
+  const button = $("googleConnectBtn");
+  button.disabled = true;
+  button.textContent = "Starting…";
+
+  const begin = await bridge().google_begin(id, secret);
+  if (!begin || !begin.ok) {
+    button.disabled = false;
+    button.textContent = "Connect Google";
+    toast((begin && begin.error) || "Could not start sign-in");
+    return;
+  }
+
+  $("googleCode").textContent = begin.user_code;
+  $("googleDevice").hidden = false;
+  button.textContent = "Waiting for approval…";
+  const opened = await bridge().open_url(begin.url);
+  if (opened && !opened.ok) toast(opened.error || "Open this page manually");
+
+  // Poll until the user approves in the browser.
+  const started = Date.now();
+  const timer = setInterval(async () => {
+    const result = await bridge().google_finish();
+    if (result && result.ok) {
+      clearInterval(timer);
+      $("googleDevice").hidden = true;
+      $("googleClientId").value = "";
+      $("googleClientSecret").value = "";
+      $("googleSetup").hidden = true;
+      button.disabled = false;
+      button.textContent = "Connect Google";
+      toast("Connected to Google");
+      loadSettings();
+    } else if (result && result.error) {
+      clearInterval(timer);
+      $("googleDevice").hidden = true;
+      button.disabled = false;
+      button.textContent = "Connect Google";
+      toast(result.error);
+    } else if (Date.now() - started > (begin.expires_in || 1800) * 1000) {
+      clearInterval(timer);
+      button.disabled = false;
+      button.textContent = "Connect Google";
+      toast("Sign-in timed out");
+    }
+  }, Math.max(3, begin.interval || 5) * 1000);
 }
 
 /* -------------------------------------------------------------------- wiring */
@@ -552,6 +641,50 @@ function wireActions() {
     await bridge().save_settings({ docs_rescan_minutes: Number($("rescanEvery").value) });
     const result = await bridge().apply_schedule();
     toast(result && result.ok ? "Rescan schedule updated" : "Could not update schedule");
+    loadSettings();
+  });
+
+  $("googleToggleBtn").addEventListener("click", () => {
+    const box = $("googleSetup");
+    box.hidden = !box.hidden;
+    if (!box.hidden) $("googleClientId").focus();
+  });
+
+  $("googleConnectBtn").addEventListener("click", connectGoogle);
+
+  $("googleSyncBtn").addEventListener("click", async () => {
+    const button = $("googleSyncBtn");
+    const status = $("googleSyncStatus");
+    button.disabled = true;
+    status.textContent = "Exporting…";
+    try {
+      const result = await bridge().google_sync();
+      if (result && result.ok) {
+        status.textContent =
+          result.exported + " exported, " + result.unchanged + " unchanged" +
+          (result.failed ? ", " + result.failed + " failed" : "");
+        toast("Exported " + result.exported + " Google documents");
+        await loadDashboard();
+      } else {
+        status.textContent = (result && result.error) || "Export failed";
+        toast(status.textContent);
+      }
+    } finally {
+      button.disabled = false;
+      loadSettings();
+    }
+  });
+
+  $("googleDisconnectBtn").addEventListener("click", async () => {
+    const ok = await confirmDialog(
+      "Disconnect Google?",
+      "Removes the exported documents from this Mac and deletes the credentials from your Keychain. Your Google account is untouched.",
+      "Disconnect"
+    );
+    if (!ok) return;
+    await bridge().google_disconnect();
+    toast("Disconnected from Google");
+    await loadDashboard();
     loadSettings();
   });
 

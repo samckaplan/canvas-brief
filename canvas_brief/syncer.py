@@ -178,6 +178,25 @@ def run(
             counts["docs_changed"] = len(report["changed"])
             counts["docs_removed"] = len(report["removed"])
 
+        # Google Docs are not files, so they never appear in a folder scan. If
+        # the user connected Drive, export them here. Failures are recorded as
+        # problems rather than aborting the whole sync.
+        if cfg.get("google_enabled") and not skip_docs:
+            from . import gdrive
+
+            if gdrive.connected():
+                note("Exporting Google Docs, Sheets and Slides...")
+                try:
+                    result = gdrive.sync(conn, cfg, progress=note)
+                    counts["google_total"] = result["total"]
+                    counts["google_exported"] = result["exported"]
+                    for message in result["failed"][:3]:
+                        problems.append("google: {}".format(message))
+                except gdrive.GoogleError as exc:
+                    problems.append("google: {}".format(exc))
+            else:
+                problems.append("google: enabled but not connected")
+
         config.mark_token_registered(cfg)
         cfg["last_sync_at"] = time.time()
         config.save(cfg)

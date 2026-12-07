@@ -230,6 +230,59 @@ Streaming reads files on demand (first scan downloads what it needs); Mirror
 keeps local copies. Either works — the mtime/size check above means only files
 that actually changed are read.
 
+## Reading Google Docs, Sheets & Slides (optional)
+
+Everything above reads *files*. Google Docs are not files, so this is a separate,
+opt-in path that talks to Google's Drive API to export them as text. It is
+**read-only** (`drive.readonly`), it uses Google's **device flow** so the app
+still opens no sockets, and the credentials live in your Keychain, never in a
+file.
+
+It is off until you connect it. Nothing contacts Google unless you turn this on.
+
+### One-time: create an OAuth client
+
+1. Open <https://console.cloud.google.com> and create a project (any name).
+2. **APIs & Services → Library** → enable **Google Drive API**.
+3. **APIs & Services → OAuth consent screen**:
+   - User type **External** (unless your school offers Internal).
+   - Add the scope `.../auth/drive.readonly`.
+   - Under **Test users**, add your own school address.
+4. **APIs & Services → Credentials → Create credentials → OAuth client ID**:
+   - Application type: **TVs and Limited Input devices**.
+     This is what makes the device flow work without a local server.
+   - Copy the **client ID** and **client secret**.
+
+### Connect
+
+In the app: **Settings → Google Docs, Sheets & Slides → Set up**, paste both
+values, press **Connect Google**, and enter the shown code at the page that
+opens. Or on the command line:
+
+```bash
+python3 -m canvas_brief google-auth --client-id ID --client-secret SECRET
+python3 -m canvas_brief google-sync      # export now
+python3 -m canvas_brief google-forget    # delete exports + credentials
+```
+
+Once connected, every sync — including the scheduled one — also refreshes these
+documents, and they appear in the briefing exactly like local files.
+
+### Caveats, plainly
+
+- **Your school can block this.** Workspace admins can forbid third-party
+  OAuth apps. If that happens you will get a clear refusal, not a silent
+  failure. The file-based path keeps working regardless.
+- **An unverified app shows a warning.** You'll see "Google hasn't verified this
+  app" and must continue past it. That is expected for a personal client; only
+  you use it.
+- **Exports cost one API call each.** Only documents whose `modifiedTime` moved
+  are re-exported, so the first run is the expensive one (a few minutes for
+  ~1,000 documents; the default cap is `google_max_files`).
+- **This is the one place that talks to Google.** It changes the privacy story
+  from "one host, GET-only" to "Canvas + Google". That is the price of reading
+  documents that were never files.
+
 ## Security model
 
 | Concern | Handling |

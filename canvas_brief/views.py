@@ -520,6 +520,7 @@ def settings(conn: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
         "scan_changed": int(scan.get("changed", 0)),
         "scan_errors": int(scan.get("errors", 0)),
         "scan_cloud": int(scan.get("cloud_only", 0)),
+        "google": google_status(conn, cfg),
         "schedule_hour": int(cfg.get("schedule_hour", 7)),
         "schedule_minute": int(cfg.get("schedule_minute", 30)),
         "notify": bool(cfg.get("notify", True)),
@@ -551,6 +552,14 @@ def save_settings(conn: Any, cfg: Dict[str, Any], payload: Dict[str, Any]) -> Di
         except (TypeError, ValueError):
             minutes = 0
         cfg["docs_rescan_minutes"] = max(0, min(24 * 60, minutes))
+    if "google_enabled" in payload:
+        cfg["google_enabled"] = bool(payload["google_enabled"])
+    if "google_max_files" in payload:
+        try:
+            limit = int(payload["google_max_files"])
+        except (TypeError, ValueError):
+            limit = 2000
+        cfg["google_max_files"] = max(0, min(20000, limit))
     if "schedule_hour" in payload:
         cfg["schedule_hour"] = max(0, min(23, int(payload["schedule_hour"])))
     if "schedule_minute" in payload:
@@ -578,6 +587,112 @@ def rescan_docs(conn: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
         "new_files": [Path(p).name for p in report["new"]][:20],
         "changed_files": [Path(p).name for p in report["changed"]][:20],
     }
+
+
+def google_status(conn: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
+    from . import gdrive
+
+    last = store.get_meta(conn, "google_sync") or {}
+    return {
+        "connected": gdrive.connected(),
+        "enabled": bool(cfg.get("google_enabled")),
+        "max_files": int(cfg.get("google_max_files") or 2000),
+        "exported": store.count_google_docs(conn),
+        "last_at": _scan_text({"at": last.get("at")}) if last.get("at") else None,
+        "last_total": int(last.get("total", 0)),
+        "last_exported": int(last.get("exported", 0)),
+        "last_failed": int(last.get("failed", 0)),
+    }
+
+
+def google_begin(client_id: str, client_secret: str) -> Dict[str, Any]:
+    """Start the device flow. Returns the code and URL for the user to visit."""
+    from . import gdrive
+
+    client_id = (client_id or "").strip()
+    client_secret = (client_secret or "").strip()
+    if not client_id or not client_secret:
+        return {"ok": False, "error": "Paste your Google OAuth client id and secret first."}
+    try:
+        device = gdrive.request_device_code(client_id)
+    except gdrive.GoogleError as exc:
+        return {"ok": False, "error": str(exc)}
+    return {
+        "ok": True,
+        "device_code": device.get("device_code", ""),
+        "user_code": device.get("user_code", ""),
+        "url": device.get("verification_url") or device.get("verification_uri") or "https://google.com/device",
+        "interval": int(device.get("interval") or 5),
+        "expires_in": int(device.get("expires_in") or 1800),
+    }
+
+
+def google_finish(
+    client_id: str,
+    client_secret: str,
+    device_code: str,
+    interval: int = 5,
+    expires_in: int = 1800,
+) -> Dict[str, Any]:
+    """Wait for approval, then store the credentials in the Keychain."""
+    from . import gdrive
+
+    try:
+        payload = gdrive.poll_for_token(
+            (client_id or "").strip(),
+            (client_secret or "").strip(),
+            device_code,
+            interval=interval,
+            expires_in=expires_in,
+        )
+    except gdrive.GoogleError as exc:
+        return {"ok": False, "error": str(exc)}
+
+    refresh = payload.get("refresh_token")
+    if not refresh:
+        return {"ok": False, "error": "Google returned no refresh token. Try connecting again."}
+    try:
+        gdrive.save_credentials(
+            {
+                "client_id": (client_id or "").strip(),
+                "client_secret": (client_secret or "").strip(),
+                "refresh_token": refresh,
+            }
+        )
+    except gdrive.GoogleError as exc:
+        return {"ok": False, "error": str(exc)}
+
+    cfg = config.load()
+    cfg["google_enabled"] = True
+    config.save(cfg)
+    return {"ok": True}
+
+
+def google_sync_now(conn: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
+    from . import gdrive
+
+    if not gdrive.connected():
+        return {"ok": False, "error": "Not connected to Google."}
+    try:
+        result = gdrive.sync(conn, cfg)
+    except gdrive.GoogleError as exc:
+        return {"ok": False, "error": str(exc)}
+    return {
+        "ok": True,
+        "total": result["total"],
+        "exported": result["exported"],
+        "unchanged": result["unchanged"],
+        "failed": len(result["failed"]),
+    }
+
+
+def google_disconnect(conn: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
+    from . import gdrive
+
+    removed = gdrive.forget(conn)
+    cfg["google_enabled"] = False
+    config.save(cfg)
+    return {"ok": True, "removed": removed}
 
 
 def apply_schedule(conn: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
@@ -693,8 +808,17 @@ def _size_text(path: Path) -> str:
 # ----------------------------------------------------------------------- misc
 
 
+# Hosts we will open for the Google device sign-in, and nothing else.
+GOOGLE_SIGNIN_HOSTS = {"google.com", "www.google.com", "accounts.google.com"}
+
+
 def allowed_url(url: str, cfg: Dict[str, Any]) -> bool:
-    """Only open links that belong to this Canvas instance."""
+    """Only open links that belong to this Canvas instance, or Google's sign-in.
+
+    The window never navigates itself; this gate exists so that if a Canvas page
+    ever contained a hostile link, clicking it here cannot be turned into an
+    open-anything primitive.
+    """
     from urllib.parse import urlparse
 
     try:
@@ -704,9 +828,11 @@ def allowed_url(url: str, cfg: Dict[str, Any]) -> bool:
     if parsed.scheme not in ("http", "https"):
         return False
     host = (parsed.netloc or "").lower()
-    base = urlparse(cfg.get("canvas_base_url") or "").netloc.lower()
     if not host:
         return False
+    if host in GOOGLE_SIGNIN_HOSTS:
+        return True
+    base = urlparse(cfg.get("canvas_base_url") or "").netloc.lower()
     if base and host == base:
         return True
     return host.endswith(".instructure.com")
