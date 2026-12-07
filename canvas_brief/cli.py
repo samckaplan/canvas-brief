@@ -501,7 +501,20 @@ def cmd_schedule(args: argparse.Namespace) -> int:
 
     hour = int(args.hour)
     minute = int(args.minute)
+    # The scheduled job imports only the standard library (no pywebview), so
+    # prefer a system interpreter: if it points at the app's virtualenv, the job
+    # dies the day that venv is rebuilt or moved. The app itself can still use
+    # the venv.
     python = sys.executable or "/usr/bin/python3"
+    if ".venv" in python:
+        for candidate in (
+            "/Library/Developer/CommandLineTools/usr/bin/python3",
+            "/usr/local/bin/python3",
+            "/opt/homebrew/bin/python3",
+        ):
+            if Path(candidate).exists():
+                python = candidate
+                break
     log_dir = config.home() / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
 
