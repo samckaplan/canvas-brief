@@ -1,0 +1,577 @@
+/* Canvas Brief — UI logic.
+   No external scripts, no remote fonts, no analytics. Everything is local. */
+
+const $ = (id) => document.getElementById(id);
+const bridge = () => window.pywebview && window.pywebview.api;
+
+const state = {
+  dashboard: null,
+  settings: null,
+  planner: null,
+  week: null,
+  view: "dashboard",
+};
+
+/* ------------------------------------------------------------------ helpers */
+
+function esc(value) {
+  return String(value == null ? "" : value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function whenText(task) {
+  const hours = task.hours;
+  if (hours == null) return "";
+  if (hours < -24) return Math.round(-hours / 24) + "d overdue";
+  if (hours < 0) return Math.round(-hours) + "h overdue";
+  if (hours < 1) return "due in " + Math.max(1, Math.round(hours * 60)) + "m";
+  if (hours < 48) return "due in " + Math.round(hours) + "h";
+  return "in " + Math.round(hours / 24) + "d";
+}
+
+function toast(message) {
+  const node = $("toast");
+  node.textContent = message;
+  node.hidden = false;
+  requestAnimationFrame(() => node.classList.add("show"));
+  clearTimeout(toast._timer);
+  toast._timer = setTimeout(() => {
+    node.classList.remove("show");
+    setTimeout(() => { node.hidden = true; }, 200);
+  }, 2600);
+}
+
+function confirmDialog(title, body, confirmLabel) {
+  return new Promise((resolve) => {
+    $("modalTitle").textContent = title;
+    $("modalBody").textContent = body;
+    $("modalConfirm").textContent = confirmLabel || "Confirm";
+    $("overlay").hidden = false;
+
+    const cleanup = (value) => {
+      $("overlay").hidden = true;
+      $("modalConfirm").onclick = null;
+      $("modalCancel").onclick = null;
+      resolve(value);
+    };
+    $("modalConfirm").onclick = () => cleanup(true);
+    $("modalCancel").onclick = () => cleanup(false);
+  });
+}
+
+function localIso(dateStr, timeStr) {
+  const date = new Date(dateStr + "T" + timeStr + ":00");
+  const pad = (n) => String(n).padStart(2, "0");
+  const offset = -date.getTimezoneOffset();
+  const sign = offset >= 0 ? "+" : "-";
+  const oh = pad(Math.floor(Math.abs(offset) / 60));
+  const om = pad(Math.abs(offset) % 60);
+  return dateStr + "T" + timeStr + ":00" + sign + oh + ":" + om;
+}
+
+/* -------------------------------------------------------------------- state */
+
+function setView(view) {
+  state.view = view;
+  document.querySelectorAll(".nav-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.view === view);
+  });
+  document.querySelectorAll(".view").forEach((section) => {
+    section.hidden = section.id !== "view-" + view;
+  });
+  if (view === "planner") loadPlanner(state.week);
+  if (view === "settings") loadSettings();
+}
+
+/* ---------------------------------------------------------------- dashboard */
+
+function renderDashboard(data) {
+  state.dashboard = data;
+  $("lastSync").textContent = data.last_sync || "never";
+  $("dashSub").textContent = data.generated || "";
+
+  $("statToday").textContent = data.stats.due_today;
+  $("statWeek").textContent = data.stats.this_week;
+  $("statMissing").textContent = data.stats.missing;
+
+  const recs = data.recommendations || [];
+  const recBox = $("recommendations");
+  if (!recs.length) {
+    recBox.innerHTML = '<div class="empty">Nothing urgent. Enjoy it.</div>';
+  } else {
+    recBox.innerHTML = recs.map((item) => {
+      const hot = item.hours < 24;
+      return (
+        '<div class="rec-card">' +
+          '<div class="rec-top">' +
+            '<span class="rec-title">' + esc(item.title) + "</span>" +
+            '<span class="rec-when' + (hot ? " hot" : "") + '">' + esc(whenText(item)) + "</span>" +
+          "</div>" +
+          '<div class="rec-meta">' + esc(item.course) +
+            (item.points ? " · " + esc(item.points) + " pts" : "") +
+            (item.due_local ? " · " + esc(item.due_local) : "") +
+          "</div>" +
+          '<div class="rec-reason">' + esc(item.reason) + "</div>" +
+          '<div class="rec-actions">' +
+            (item.url ? '<button class="btn tiny" data-open="' + esc(item.url) + '">Open in Canvas</button>' : "") +
+            '<button class="btn tiny" data-done="' + esc(item.id) + '">Mark done</button>' +
+            '<button class="btn tiny" data-hide="' + esc(item.id) + '">Hide</button>' +
+          "</div>" +
+        "</div>"
+      );
+    }).join("");
+  }
+
+  renderList("dueTodayList", data.due_today, "Nothing due today.");
+  renderList("missingList", data.missing, "Nothing missing. Good.");
+  renderList("upcomingList", data.upcoming, "No upcoming deadlines in the next two weeks.");
+
+  const body = $("coursesBody");
+  const courses = data.courses || [];
+  if (!courses.length) {
+    body.innerHTML = '<tr><td colspan="5" class="empty">No courses synced yet.</td></tr>';
+    return;
+  }
+  body.innerHTML = courses.map((course) => {
+    const score = course.score;
+    let cls = "grade";
+    let text = "—";
+    if (typeof score === "number") {
+      text = score.toFixed(1) + "%" + (course.estimated ? "*" : "");
+      if (score < 70) cls += " low";
+      else if (score < 80) cls += " mid";
+    }
+    const title = course.estimated
+      ? ' title="Estimated from ' + (course.graded || 0) + ' graded items — Canvas publishes no course total"'
+      : "";
+    return (
+      "<tr>" +
+        "<td>" + esc(course.name) + "</td>" +
+        '<td class="num"><span class="' + cls + '"' + title + ">" + text + "</span></td>" +
+        '<td class="num">' + course.open + "</td>" +
+        '<td class="num">' + (course.missing || "—") + "</td>" +
+        "<td>" + esc(course.next || "—") + "</td>" +
+      "</tr>"
+    );
+  }).join("");
+
+  const note = $("gradeNote");
+  if (note) {
+    const estimatedCount = courses.filter((course) => course.estimated).length;
+    note.hidden = estimatedCount === 0;
+    note.textContent = estimatedCount
+      ? "* Computed from graded assignments — Canvas publishes no course total for " +
+        estimatedCount + (estimatedCount === 1 ? " course." : " courses.")
+      : "";
+  }
+}
+
+function renderList(id, items, emptyText) {
+  const box = $(id);
+  if (!items || !items.length) {
+    box.innerHTML = '<div class="empty">' + esc(emptyText) + "</div>";
+    return;
+  }
+  box.innerHTML = items.map((item) => {
+    const hot = item.hours < 0 || item.hours <= 24;
+    return (
+      '<div class="item">' +
+        '<div class="item-main">' +
+          '<div class="item-title">' + esc(item.title) + "</div>" +
+          '<div class="item-sub">' + esc(item.course) +
+            (item.points ? " · " + esc(item.points) + " pts" : "") +
+            (item.missing ? " · missing" : "") +
+          "</div>" +
+        "</div>" +
+        '<div class="item-when' + (hot ? " hot" : "") + '">' + esc(whenText(item)) + "</div>" +
+        '<div class="item-actions">' +
+          (item.url ? '<button class="btn tiny" data-open="' + esc(item.url) + '">Open</button>' : "") +
+          '<button class="btn tiny" data-done="' + esc(item.id) + '">Done</button>' +
+          '<button class="btn tiny" data-hide="' + esc(item.id) + '">Hide</button>' +
+        "</div>" +
+      "</div>"
+    );
+  }).join("");
+}
+
+async function loadDashboard() {
+  const data = await bridge().dashboard();
+  if (data && data.error) { toast(data.error); return; }
+  renderDashboard(data);
+}
+
+/* ------------------------------------------------------------------ planner */
+
+async function loadPlanner(weekStart) {
+  const data = await bridge().planner_week(weekStart || null);
+  if (data && data.error) { toast(data.error); return; }
+  state.planner = data;
+  state.week = data.start;
+  $("plannerLabel").textContent = data.label;
+  renderPlanner(data);
+}
+
+function renderPlanner(data) {
+  const grid = $("plannerGrid");
+  grid.innerHTML = data.days.map((day) => {
+    const events = (day.events || []).map((event) => {
+      const isExam = event.kind === "exam" || event.kind === "quiz";
+      return (
+        '<div class="chip' + (isExam ? " exam" : "") + '" title="' + esc(event.course) + '">' +
+          '<span class="chip-title">' + esc(event.title) + "</span>" +
+          '<span class="chip-sub">' + esc(event.course) + "</span>" +
+        "</div>"
+      );
+    }).join("");
+
+    const sessions = (day.sessions || []).map((session) => {
+      return (
+        '<div class="chip session" draggable="true" data-session="' + session.id +
+          '" data-time="' + esc(session.time) + '">' +
+          '<button class="chip-x" data-dismiss="' + session.id + '" title="Dismiss">×</button>' +
+          '<span class="chip-title">' + esc(session.time) + " · " + esc(session.title) + "</span>" +
+          '<span class="chip-sub">work session · 45m</span>' +
+        "</div>"
+      );
+    }).join("");
+
+    return (
+      '<div class="day' + (day.is_today ? " today" : "") + '" data-date="' + day.date + '">' +
+        '<div class="day-head">' +
+          '<span class="day-name">' + esc(day.weekday) + "</span>" +
+          '<span class="day-num">' + day.day + "</span>" +
+        "</div>" +
+        events + sessions +
+      "</div>"
+    );
+  }).join("");
+}
+
+/* Drag a session to another day; the time of day is preserved. */
+function wirePlanner() {
+  const grid = $("plannerGrid");
+
+  grid.addEventListener("dragstart", (event) => {
+    const chip = event.target.closest(".chip.session");
+    if (!chip) return;
+    event.dataTransfer.setData("text/plain", chip.dataset.session);
+    event.dataTransfer.setData("time", chip.dataset.time);
+    chip.classList.add("dragging");
+  });
+
+  grid.addEventListener("dragend", () => {
+    document.querySelectorAll(".chip.session").forEach((chip) => chip.classList.remove("dragging"));
+    document.querySelectorAll(".day").forEach((day) => day.classList.remove("drop-hint"));
+  });
+
+  grid.addEventListener("dragover", (event) => {
+    const day = event.target.closest(".day");
+    if (!day) return;
+    event.preventDefault();
+    day.classList.add("drop-hint");
+  });
+
+  grid.addEventListener("dragleave", (event) => {
+    const day = event.target.closest(".day");
+    if (day) day.classList.remove("drop-hint");
+  });
+
+  grid.addEventListener("drop", async (event) => {
+    const day = event.target.closest(".day");
+    if (!day) return;
+    event.preventDefault();
+    day.classList.remove("drop-hint");
+    const sessionId = event.dataTransfer.getData("text/plain");
+    const time = event.dataTransfer.getData("time") || "16:00";
+    if (!sessionId) return;
+    const result = await bridge().move_session(Number(sessionId), localIso(day.dataset.date, time));
+    if (result && result.ok) {
+      toast("Session moved");
+      loadPlanner(state.week);
+    } else {
+      toast((result && result.error) || "Could not move");
+    }
+  });
+}
+
+/* ----------------------------------------------------------------- settings */
+
+async function loadSettings() {
+  const data = await bridge().settings();
+  if (data && data.error) { toast(data.error); return; }
+  state.settings = data;
+
+  $("canvasUrl").value = data.canvas_url || "";
+  $("hourInput").value = data.schedule_hour;
+  $("minuteInput").value = data.schedule_minute;
+  $("notifyToggle").checked = !!data.notify;
+
+  const token = $("tokenStatus");
+  if (!data.token_present) {
+    token.textContent = "No token in Keychain";
+    token.className = "token-status bad";
+  } else if (data.token_expiring) {
+    token.textContent = "Present · " + data.token_age + " days old — renew soon";
+    token.className = "token-status warn";
+  } else {
+    token.textContent = "Present in Keychain" + (data.token_age != null ? " · " + data.token_age + " days old" : "");
+    token.className = "token-status ok";
+  }
+
+  const docs = $("docsList");
+  const dirs = data.docs_dirs || [];
+  docs.innerHTML = dirs.length
+    ? dirs.map((dir, index) =>
+        '<div class="doc-row">' +
+          '<span class="doc-path" title="' + esc(dir) + '">' + esc(dir) + "</span>" +
+          '<button class="btn tiny" data-remove-doc="' + index + '">Remove</button>' +
+        "</div>").join("")
+    : '<div class="empty">No folders yet. Add the one holding your syllabi.</div>';
+
+  const counts = data.counts || {};
+  const rows = [
+    ["Courses", counts.courses || 0],
+    ["Assignments", counts.assignments || 0],
+    ["Documents", counts.docs || 0],
+    ["Planner items", counts.planner || 0],
+    ["Work sessions", counts.sessions || 0],
+    ["Marked done/hidden", counts.actions || 0],
+    ["Syncs recorded", counts.syncs || 0],
+  ];
+  const dataBox = $("dataList");
+  dataBox.innerHTML =
+    (data.data || []).map((file) =>
+      '<div class="data-row">' +
+        '<span class="label">' + esc(file.label) + "</span>" +
+        '<span class="path" title="' + esc(file.path) + '">' + esc(file.path) + "</span>" +
+        '<span class="size">' + esc(file.size) + "</span>" +
+      "</div>").join("") +
+    '<div class="data-row"><span class="label">Records</span><span class="path">' +
+      rows.map(([label, value]) => label + ": " + value).join(" · ") +
+    "</span><span class=\"size\"></span></div>";
+}
+
+/* -------------------------------------------------------------------- wiring */
+
+function wireActions() {
+  document.addEventListener("click", async (event) => {
+    const openBtn = event.target.closest("[data-open]");
+    if (openBtn) {
+      const result = await bridge().open_url(openBtn.dataset.open);
+      if (result && !result.ok) toast(result.error || "Could not open link");
+      return;
+    }
+
+    const doneBtn = event.target.closest("[data-done]");
+    if (doneBtn) {
+      await bridge().set_action(doneBtn.dataset.done, "done");
+      toast("Marked done");
+      loadDashboard();
+      return;
+    }
+
+    const hideBtn = event.target.closest("[data-hide]");
+    if (hideBtn) {
+      await bridge().set_action(hideBtn.dataset.hide, "hidden");
+      toast("Hidden");
+      loadDashboard();
+      return;
+    }
+
+    const dismissBtn = event.target.closest("[data-dismiss]");
+    if (dismissBtn) {
+      await bridge().dismiss_session(Number(dismissBtn.dataset.dismiss));
+      toast("Session dismissed");
+      loadPlanner(state.week);
+      return;
+    }
+
+    const removeDoc = event.target.closest("[data-remove-doc]");
+    if (removeDoc) {
+      const index = Number(removeDoc.dataset.removeDoc);
+      const dirs = (state.settings.docs_dirs || []).slice();
+      dirs.splice(index, 1);
+      await bridge().save_settings({ docs_dirs: dirs });
+      loadSettings();
+      return;
+    }
+  });
+
+  document.querySelectorAll(".nav-btn").forEach((btn) => {
+    btn.addEventListener("click", () => setView(btn.dataset.view));
+  });
+
+  $("refreshBtn").addEventListener("click", async () => {
+    const button = $("refreshBtn");
+    const status = $("refreshStatus");
+    button.disabled = true;
+    const started = Date.now();
+    status.textContent = "Syncing…";
+    try {
+      const result = await bridge().refresh();
+      if (result && result.ok) {
+        const counts = result.counts || {};
+        status.textContent = "Updated just now";
+        toast("Synced " + (counts.assignments || 0) + " assignments");
+        await loadDashboard();
+        if (state.view === "planner") await loadPlanner(state.week);
+      } else {
+        status.textContent = (result && result.error) || "Sync failed";
+        toast(status.textContent);
+      }
+    } catch (error) {
+      status.textContent = String(error);
+    } finally {
+      button.disabled = false;
+      setTimeout(() => { status.textContent = status.textContent.replace("Syncing…", ""); }, 4000);
+    }
+  });
+
+  $("prevWeek").addEventListener("click", () => loadPlanner(state.planner && state.planner.prev));
+  $("nextWeek").addEventListener("click", () => loadPlanner(state.planner && state.planner.next));
+  $("thisWeek").addEventListener("click", () => loadPlanner(null));
+
+  $("suggestBtn").addEventListener("click", async () => {
+    const result = await bridge().suggest_sessions();
+    if (result && result.ok) {
+      toast(result.created ? result.created + " sessions suggested" : "Sessions already planned");
+      loadPlanner(state.week);
+    } else {
+      toast((result && result.error) || "Could not suggest sessions");
+    }
+  });
+
+  $("saveCanvasBtn").addEventListener("click", async () => {
+    const result = await bridge().save_settings({ canvas_url: $("canvasUrl").value });
+    toast(result && result.ok ? "Canvas URL saved" : "Could not save");
+    loadSettings();
+  });
+
+  $("toggleTokenBtn").addEventListener("click", () => {
+    const form = $("tokenForm");
+    form.hidden = !form.hidden;
+    if (!form.hidden) $("tokenInput").focus();
+  });
+
+  $("saveTokenBtn").addEventListener("click", async () => {
+    const value = $("tokenInput").value.trim();
+    if (!value) { toast("Paste a token first"); return; }
+    const result = await bridge().save_token(value);
+    if (result && result.ok) {
+      $("tokenInput").value = "";
+      $("tokenForm").hidden = true;
+      toast("Token saved to Keychain");
+      loadSettings();
+    } else {
+      toast((result && result.error) || "Could not save token");
+    }
+  });
+
+  $("applyScheduleBtn").addEventListener("click", async () => {
+    await bridge().save_settings({
+      schedule_hour: Number($("hourInput").value),
+      schedule_minute: Number($("minuteInput").value),
+    });
+    const result = await bridge().apply_schedule();
+    toast(result && result.ok ? "Schedule updated" : "Could not update schedule");
+    loadSettings();
+  });
+
+  $("addFolderBtn").addEventListener("click", async () => {
+    const picked = await bridge().choose_folder();
+    if (!picked || !picked.ok) return;
+    const dirs = (state.settings.docs_dirs || []).concat([picked.path]);
+    await bridge().save_settings({ docs_dirs: dirs });
+    toast("Folder added");
+    loadSettings();
+  });
+
+  $("notifyToggle").addEventListener("change", async () => {
+    await bridge().save_settings({ notify: $("notifyToggle").checked });
+  });
+
+  $("revealBtn").addEventListener("click", async () => {
+    const result = await bridge().reveal((state.settings && state.settings.home) || "~");
+    if (result && !result.ok) toast(result.error || "Could not reveal");
+  });
+
+  $("deleteSyncedBtn").addEventListener("click", async () => {
+    const ok = await confirmDialog(
+      "Delete synced data?",
+      "Removes courses, assignments, documents metadata and work sessions from this Mac. Your Canvas account and Keychain token are untouched.",
+      "Delete"
+    );
+    if (!ok) return;
+    await bridge().delete_data("synced");
+    toast("Synced data deleted");
+    await loadDashboard();
+    loadSettings();
+  });
+
+  $("deleteAllBtn").addEventListener("click", async () => {
+    const ok = await confirmDialog(
+      "Delete everything?",
+      "Removes the local database, settings and logs. The Canvas token stays in Keychain. This cannot be undone.",
+      "Delete everything"
+    );
+    if (!ok) return;
+    await bridge().delete_data("all");
+    toast("Local data deleted");
+    await loadDashboard();
+    loadSettings();
+  });
+}
+
+/* ------------------------------------------------------------------ bootstrap */
+
+async function init() {
+  try {
+    const data = await bridge().bootstrap();
+    if (data && data.error) {
+      toast(data.error);
+      return;
+    }
+    renderDashboard(data.dashboard);
+    state.settings = data.settings;
+    wirePlanner();
+    wireActions();
+    window.__ready = true;
+  } catch (error) {
+    console.error(error);
+    toast("Could not start: " + error);
+  }
+}
+
+window.__ready = false;
+window.__selftestState = "idle";
+window.__selftestStart = function () {
+  window.__selftestState = "running";
+  const button = $("refreshBtn");
+  if (!button) {
+    window.__selftestState = "error";
+    return true;
+  }
+  button.click();
+  const started = Date.now();
+  const timer = setInterval(() => {
+    const status = $("refreshStatus");
+    if (status && /Updated|failed|Error/.test(status.textContent) && Date.now() - started > 500) {
+      window.__selftestState = /Updated/.test(status.textContent) ? "done" : "error";
+      clearInterval(timer);
+    }
+    if (Date.now() - started > 90000) {
+      window.__selftestState = "error";
+      clearInterval(timer);
+    }
+  }, 400);
+  return true;
+};
+
+if (window.pywebview) {
+  init();
+} else {
+  window.addEventListener("pywebviewready", init);
+}

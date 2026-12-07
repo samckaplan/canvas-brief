@@ -1,0 +1,647 @@
+"""View models and actions for the desktop app.
+
+Pure Python on top of the existing store/priority/syncer modules. No HTTP, no
+server, no network. The pywebview bridge calls these functions directly and
+receives plain JSON-able dicts.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import time
+import webbrowser
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from . import config, store, syncer
+from .priority import classify, hours_until, parse_when, score_item
+
+LOCAL_TZ = datetime.now().astimezone().tzinfo
+
+SESSION_MINUTES = 45
+MAX_SUGGESTED_TASKS = 8
+
+
+# --------------------------------------------------------------------- utils
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _local(value: datetime) -> datetime:
+    return value.astimezone(LOCAL_TZ)
+
+
+def _fmt(due: Optional[datetime]) -> str:
+    if due is None:
+        return ""
+    return _local(due).strftime("%a %d %b · %H:%M")
+
+
+def _last_sync_text(conn: Any) -> Optional[str]:
+    raw = store.get_meta(conn, "last_sync")
+    if not raw:
+        return None
+    try:
+        moment = datetime.fromisoformat(raw)
+    except (TypeError, ValueError):
+        return str(raw)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    local = _local(moment)
+    today = _local(_now()).date()
+    if local.date() == today:
+        return "Today at {}".format(local.strftime("%H:%M"))
+    if local.date() == today - timedelta(days=1):
+        return "Yesterday at {}".format(local.strftime("%H:%M"))
+    return local.strftime("%a %d %b at %H:%M")
+
+
+def _context(conn: Any) -> Dict[str, Any]:
+    courses = [dict(row) for row in store.course_rows(conn)]
+    names = {str(c.get("id")): (c.get("name") or "") for c in courses}
+    estimates = store.grade_estimates(conn)
+    scores: Dict[str, float] = {}
+    estimated: set = set()
+    for course in courses:
+        course_id = str(course.get("id"))
+        value = course.get("current_score")
+        if isinstance(value, (int, float)):
+            scores[course_id] = float(value)
+        elif course_id in estimates:
+            # Canvas publishes no total for this course; derive one and flag it.
+            scores[course_id] = estimates[course_id]["percent"]
+            estimated.add(course_id)
+
+    actions = store.get_actions(conn)
+    done = store.done_assignment_ids(conn) | {
+        key for key, action in actions.items() if action == "done"
+    }
+    hidden = {key for key, action in actions.items() if action == "hidden"}
+    return {
+        "courses": courses,
+        "names": names,
+        "scores": scores,
+        "estimated": estimated,
+        "estimates": estimates,
+        "done": done,
+        "hidden": hidden,
+    }
+
+
+def _task(
+    row: Dict[str, Any],
+    context: Dict[str, Any],
+    now: datetime,
+) -> Optional[Dict[str, Any]]:
+    due = parse_when(row.get("due_at"))
+    if due is None:
+        return None
+    hours = hours_until(due, now)
+    if hours is None:
+        return None
+    course_id = str(row.get("course_id") or "")
+    return {
+        "id": str(row.get("id")),
+        "title": row.get("name") or "Untitled",
+        "course": context["names"].get(course_id, ""),
+        "course_id": course_id,
+        "due": due.isoformat(),
+        "due_local": _fmt(due),
+        "date": _local(due).date().isoformat(),
+        "hours": round(hours, 2),
+        "points": row.get("points_possible"),
+        "missing": bool(row.get("missing")),
+        "url": row.get("html_url") or "",
+        "kind": classify("assignment", row.get("name") or ""),
+        "course_score": context["scores"].get(course_id),
+    }
+
+
+def _open_tasks(conn: Any, context: Dict[str, Any], now: datetime, days_back: int = 21) -> List[Dict[str, Any]]:
+    since = (now - timedelta(days=days_back)).isoformat()
+    tasks: List[Dict[str, Any]] = []
+    for row in store.assignments_between(conn, since=since):
+        record = dict(row)
+        identifier = str(record.get("id"))
+        if identifier in context["done"] or identifier in context["hidden"]:
+            continue
+        task = _task(record, context, now)
+        if task:
+            tasks.append(task)
+    tasks.sort(key=lambda item: item["due"])
+    return tasks
+
+
+# ----------------------------------------------------------------- dashboard
+
+
+def dashboard(conn: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
+    now = _now()
+    context = _context(conn)
+    tasks = _open_tasks(conn, context, now)
+
+    today_local = _local(now).date()
+    due_today = [
+        task for task in tasks if task["date"] == today_local.isoformat() and task["hours"] >= -12
+    ]
+    overdue = [task for task in tasks if task["missing"] and task["hours"] < 0]
+    missing = [task for task in tasks if task["missing"]]
+    upcoming = [task for task in tasks if 0 <= task["hours"] <= 14 * 24][:20]
+    this_week = [task for task in tasks if 0 <= task["hours"] <= 7 * 24]
+
+    course_rows = []
+    for course in context["courses"]:
+        course_id = str(course.get("id"))
+        mine = [task for task in tasks if task["course_id"] == course_id]
+        estimate = context["estimates"].get(course_id) or {}
+        course_rows.append(
+            {
+                "id": course_id,
+                "name": course.get("name") or "Course",
+                "score": context["scores"].get(course_id),
+                "estimated": course_id in context["estimated"],
+                "graded": estimate.get("graded", 0),
+                "open": len(mine),
+                "missing": len([t for t in mine if t["missing"]]),
+                "next": mine[0]["due_local"] if mine else "",
+            }
+        )
+    course_rows.sort(key=lambda item: (-item["missing"], item["name"]))
+
+    return {
+        "last_sync": _last_sync_text(conn),
+        "generated": _local(now).strftime("%A %d %B, %H:%M"),
+        "stats": {
+            "due_today": len(due_today),
+            "this_week": len(this_week),
+            "missing": len(missing),
+        },
+        "due_today": due_today,
+        "overdue": overdue,
+        "missing": missing,
+        "upcoming": upcoming,
+        "courses": course_rows,
+        "recommendations": recommend(conn, cfg, limit=3),
+    }
+
+
+# ------------------------------------------------------------- recommendations
+
+
+def recommend(conn: Any, cfg: Dict[str, Any], limit: int = 3) -> List[Dict[str, Any]]:
+    """Rank what to do next. Explainable arithmetic, no model, no guessing."""
+    now = _now()
+    context = _context(conn)
+    tasks = _open_tasks(conn, context, now)
+
+    scored: List[Dict[str, Any]] = []
+    for task in tasks:
+        if task["hours"] is not None and task["hours"] > 21 * 24:
+            continue
+        # Past due with no missing flag means Canvas doesn't consider it owed —
+        # usually collected in class. Never let those crowd out real work.
+        if task["hours"] is not None and task["hours"] < 0 and not task["missing"]:
+            continue
+        due = parse_when(task["due"])
+        if due is None:
+            continue
+        result = score_item(
+            title=task["title"],
+            kind="assignment",
+            due=due,
+            points_possible=task.get("points"),
+            course_score=task.get("course_score"),
+            missing=task["missing"],
+            now=now,
+        )
+        reasons = [reason for reason in result["reasons"] if reason]
+        if not reasons:
+            if task["hours"] < 0:
+                reasons = ["past due and not marked done"]
+            elif task["hours"] <= 24:
+                reasons = ["due within a day"]
+            else:
+                reasons = ["next deadline in this course"]
+
+        scored.append(
+            {
+                **task,
+                "score": result["score"],
+                "work_type": result["work_type"],
+                "reason": " · ".join(reasons[:2]),
+            }
+        )
+
+    scored.sort(key=lambda item: (-float(item["score"]), item["due"]))
+    return scored[:limit]
+
+
+# --------------------------------------------------------------------- planner
+
+
+def planner(conn: Any, cfg: Dict[str, Any], week_start: Optional[str] = None) -> Dict[str, Any]:
+    """One week of deadlines, exams and suggested work sessions."""
+    now = _now()
+    context = _context(conn)
+    tasks = _open_tasks(conn, context, now, days_back=7)
+
+    if week_start:
+        try:
+            start_date = datetime.fromisoformat(week_start).date()
+        except ValueError:
+            start_date = _local(now).date()
+    else:
+        start_date = _local(now).date()
+    start_date = start_date - timedelta(days=start_date.weekday())
+    end_date = start_date + timedelta(days=7)
+
+    events = [
+        task
+        for task in tasks
+        if start_date.isoformat() <= task["date"] < end_date.isoformat()
+    ]
+
+    sessions = [
+        session
+        for session in store.list_sessions(conn)
+        if start_date.isoformat() <= session["start_at"][:10] < end_date.isoformat()
+    ]
+
+    days = []
+    for offset in range(7):
+        day = start_date + timedelta(days=offset)
+        day_iso = day.isoformat()
+        day_events = [event for event in events if event["date"] == day_iso]
+        day_sessions = [item for item in sessions if item["start_at"][:10] == day_iso]
+        days.append(
+            {
+                "date": day_iso,
+                "weekday": day.strftime("%a"),
+                "day": day.day,
+                "month": day.strftime("%b"),
+                "is_today": day == _local(now).date(),
+                "events": day_events,
+                "sessions": [
+                    {
+                        **item,
+                        "time": item["start_at"][11:16],
+                    }
+                    for item in day_sessions
+                ],
+            }
+        )
+
+    return {
+        "start": start_date.isoformat(),
+        "end": (end_date - timedelta(days=1)).isoformat(),
+        "label": "{} – {}".format(
+            start_date.strftime("%d %b"), (end_date - timedelta(days=1)).strftime("%d %b %Y")
+        ),
+        "prev": (start_date - timedelta(days=7)).isoformat(),
+        "next": start_date.isoformat(),
+        "days": days,
+        "session_count": len(sessions),
+        "last_sync": _last_sync_text(conn),
+    }
+
+
+# -------------------------------------------------------------------- sessions
+
+
+def suggest_sessions(conn: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """Propose work sessions before each deadline.
+
+    Local only. Nothing is ever written to Calendar without explicit action.
+    """
+    now = _now()
+    context = _context(conn)
+    tasks = _open_tasks(conn, context, now)
+
+    existing = store.list_sessions(conn, include_dismissed=False)
+    covered = {str(item["assignment_id"]) for item in existing}
+    occupied = [
+        (
+            parse_when(item["start_at"]),
+            parse_when(item["end_at"]),
+        )
+        for item in existing
+    ]
+    occupied = [(a, b) for a, b in occupied if a and b]
+
+    candidates = [task for task in tasks if 0 <= task["hours"] <= 10 * 24]
+    candidates.sort(key=lambda item: item["due"])
+
+    created = 0
+    for task in candidates[:MAX_SUGGESTED_TASKS]:
+        if task["id"] in covered:
+            continue
+
+        due = parse_when(task["due"])
+        if due is None:
+            continue
+        hours = task["hours"]
+        count = 1 if hours <= 24 else 2 if hours <= 72 else 3
+        slots = _plan_slots(due, now, count, occupied)
+        for start, end in slots:
+            store.add_session(
+                conn,
+                task["id"],
+                task["course"],
+                task["title"],
+                start.isoformat(),
+                end.isoformat(),
+            )
+            occupied.append((start, end))
+            created += 1
+
+    return {"created": created, "total": len(store.list_sessions(conn))}
+
+
+def _plan_slots(
+    due: datetime,
+    now: datetime,
+    count: int,
+    occupied: List[Any],
+) -> List[Any]:
+    """Pick `count` free 45-minute evening slots between now and the deadline."""
+    slots: List[Any] = []
+    due_local = _local(due)
+    cursor = _local(now)
+    earliest = cursor + timedelta(minutes=30)
+
+    day = cursor.date()
+    last_day = due_local.date()
+    if last_day < day:
+        return slots
+
+    while len(slots) < count and day <= last_day:
+        for hour in (16, 17, 18, 19, 20):
+            start = datetime.combine(day, datetime.min.time(), tzinfo=LOCAL_TZ).replace(hour=hour)
+            if start < earliest:
+                continue
+            end = start + timedelta(minutes=SESSION_MINUTES)
+            if end > due_local:
+                continue
+            if any(_overlaps(start, end, a, b) for a, b in occupied):
+                continue
+            slots.append((start, end))
+            break
+        day = day + timedelta(days=1)
+        if day > last_day and not slots:
+            break
+    return slots
+
+
+def _overlaps(start_a: datetime, end_a: datetime, start_b: datetime, end_b: datetime) -> bool:
+    return start_a < end_b and start_b < end_a
+
+
+def move_session(conn: Any, session_id: int, new_start: str) -> Dict[str, Any]:
+    start = parse_when(new_start)
+    if start is None:
+        raise ValueError("Invalid start time")
+    end = start + timedelta(minutes=SESSION_MINUTES)
+    store.update_session(conn, int(session_id), start.isoformat(), end.isoformat())
+    return {"ok": True}
+
+
+def dismiss_session(conn: Any, session_id: int) -> Dict[str, Any]:
+    store.set_session_status(conn, int(session_id), "dismissed")
+    return {"ok": True}
+
+
+# --------------------------------------------------------------------- actions
+
+
+def set_action(conn: Any, assignment_id: str, action: str) -> Dict[str, Any]:
+    if action == "clear":
+        store.clear_action(conn, assignment_id)
+    else:
+        store.set_action(conn, assignment_id, action)
+    return {"ok": True}
+
+
+# -------------------------------------------------------------------- settings
+
+
+def settings(conn: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
+    token = config.get_token()
+    age = config.token_age_days(cfg)
+    data_files = []
+    for label, path in (
+        ("Database", config.db_path()),
+        ("Settings", config.config_path()),
+        ("Briefing page", config.brief_path()),
+        ("Logs", config.home() / "logs"),
+    ):
+        data_files.append(
+            {
+                "label": label,
+                "path": str(path),
+                "exists": Path(path).exists(),
+                "size": _size_text(path),
+            }
+        )
+
+    return {
+        "canvas_url": cfg.get("canvas_base_url") or "",
+        "docs_dirs": cfg.get("docs_dirs") or [],
+        "schedule_hour": int(cfg.get("schedule_hour", 7)),
+        "schedule_minute": int(cfg.get("schedule_minute", 30)),
+        "notify": bool(cfg.get("notify", True)),
+        "token_present": bool(token),
+        "token_age": age,
+        "token_expiring": age is not None and age >= 25,
+        "counts": store.counts(conn),
+        "data": data_files,
+        "home": str(config.home()),
+        "last_sync": _last_sync_text(conn),
+    }
+
+
+def save_settings(conn: Any, cfg: Dict[str, Any], payload: Dict[str, Any]) -> Dict[str, Any]:
+    if "canvas_url" in payload:
+        cfg["canvas_base_url"] = config.normalize_base_url(payload.get("canvas_url") or "")
+    if "docs_dirs" in payload:
+        cleaned = []
+        for item in payload.get("docs_dirs") or []:
+            path = Path(str(item)).expanduser()
+            if path.is_dir():
+                cleaned.append(str(path))
+        cfg["docs_dirs"] = cleaned
+    if "notify" in payload:
+        cfg["notify"] = bool(payload["notify"])
+    if "schedule_hour" in payload:
+        cfg["schedule_hour"] = max(0, min(23, int(payload["schedule_hour"])))
+    if "schedule_minute" in payload:
+        cfg["schedule_minute"] = max(0, min(59, int(payload["schedule_minute"])))
+    config.save(cfg)
+    return {"ok": True}
+
+
+def apply_schedule(conn: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """Rewrite the launchd plist. This is the only thing that touches the scheduler."""
+    from . import cli
+
+    try:
+        code = cli.cmd_schedule(
+            argparse.Namespace(
+                hour=int(cfg.get("schedule_hour", 7)),
+                minute=int(cfg.get("schedule_minute", 30)),
+                remove=False,
+            )
+        )
+    except Exception as exc:  # noqa: BLE001 - surface any failure to the UI
+        return {"ok": False, "error": str(exc)}
+    return {"ok": code == 0}
+
+
+def save_token(token: str) -> Dict[str, Any]:
+    """Store a Canvas token in the login Keychain.
+
+    This runs as you, on your machine. The token is passed to `security` on
+    stdin-free argv and never written to disk by this app.
+    """
+    token = (token or "").strip()
+    if not token:
+        return {"ok": False, "error": "Empty token"}
+    try:
+        subprocess.run(
+            [
+                "security",
+                "add-generic-password",
+                "-a",
+                os.environ.get("USER", ""),
+                "-s",
+                config.KEYCHAIN_SERVICE,
+                "-w",
+                token,
+                "-U",
+            ],
+            check=True,
+            capture_output=True,
+            timeout=20,
+        )
+    except (subprocess.CalledProcessError, OSError, subprocess.SubprocessError) as exc:
+        return {"ok": False, "error": str(exc)}
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------------ data
+
+
+def delete_data(conn: Any, cfg: Dict[str, Any], scope: str = "synced") -> Dict[str, Any]:
+    """Erase locally stored data. The Keychain token is never touched here."""
+    removed: List[str] = []
+
+    if scope == "synced":
+        store.clear_synced_data(conn)
+        removed.append("Canvas data")
+    elif scope == "all":
+        store.clear_synced_data(conn)
+        try:
+            config.db_path().unlink(missing_ok=True)
+            removed.append("Database")
+        except OSError:
+            pass
+        try:
+            config.config_path().unlink(missing_ok=True)
+            removed.append("Settings")
+        except OSError:
+            pass
+        logs = config.home() / "logs"
+        if logs.exists():
+            shutil.rmtree(logs, ignore_errors=True)
+            removed.append("Logs")
+
+    brief = config.brief_path()
+    if brief.exists():
+        try:
+            brief.unlink()
+            removed.append("Briefing page")
+        except OSError:
+            pass
+
+    # Recreate schema when the app keeps running.
+    store.init(conn)
+    return {"ok": True, "removed": removed}
+
+
+def _size_text(path: Path) -> str:
+    try:
+        if path.is_file():
+            size = path.stat().st_size
+        elif path.is_dir():
+            size = sum(
+                item.stat().st_size
+                for item in path.rglob("*")
+                if item.is_file()
+            )
+        else:
+            return "—"
+    except OSError:
+        return "—"
+    for unit in ("B", "KB", "MB", "GB"):
+        if size < 1024:
+            return "{:.0f} {}".format(size, unit)
+        size /= 1024.0
+    return "{:.1f} TB".format(size)
+
+
+# ----------------------------------------------------------------------- misc
+
+
+def allowed_url(url: str, cfg: Dict[str, Any]) -> bool:
+    """Only open links that belong to this Canvas instance."""
+    from urllib.parse import urlparse
+
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return False
+    if parsed.scheme not in ("http", "https"):
+        return False
+    host = (parsed.netloc or "").lower()
+    base = urlparse(cfg.get("canvas_base_url") or "").netloc.lower()
+    if not host:
+        return False
+    if base and host == base:
+        return True
+    return host.endswith(".instructure.com")
+
+
+def open_url(url: str, cfg: Dict[str, Any]) -> Dict[str, Any]:
+    if not allowed_url(url, cfg):
+        return {"ok": False, "error": "Refused to open a non-Canvas link."}
+    webbrowser.open(url)
+    return {"ok": True}
+
+
+def refresh(conn: Any, cfg: Dict[str, Any], skip_docs: bool = False) -> Dict[str, Any]:
+    result = syncer.run(conn, cfg, skip_docs=skip_docs)
+    if cfg.get("notify", True):
+        _notify(
+            "Canvas brief updated",
+            "{} courses · {} assignments".format(
+                result["counts"].get("courses", 0), result["counts"].get("assignments", 0)
+            ),
+        )
+    return result
+
+
+def _notify(title: str, message: str) -> None:
+    """A local macOS notification. No network involved."""
+    script = 'display notification {} with title {}'.format(
+        json.dumps(message), json.dumps(title)
+    )
+    try:
+        subprocess.run(["osascript", "-e", script], capture_output=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        pass

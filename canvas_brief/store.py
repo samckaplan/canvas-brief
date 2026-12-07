@@ -73,6 +73,26 @@ CREATE TABLE IF NOT EXISTS sync_runs (
     status TEXT,
     detail TEXT
 );
+
+-- Marked done or hidden by you in the app. Canvas is never modified.
+CREATE TABLE IF NOT EXISTS user_actions (
+    assignment_id TEXT PRIMARY KEY,
+    action TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
+
+-- Suggested work sessions. Local only; never written to your real calendar.
+CREATE TABLE IF NOT EXISTS work_sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    assignment_id TEXT,
+    course TEXT,
+    title TEXT,
+    start_at TEXT NOT NULL,
+    end_at TEXT NOT NULL,
+    status TEXT DEFAULT 'suggested',
+    created_at REAL
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_start ON work_sessions(start_at);
 """
 
 
@@ -81,9 +101,12 @@ def connect(path: Optional[Path] = None) -> sqlite3.Connection:
 
     target = path or db_path()
     target.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(target))
+    conn = sqlite3.connect(str(target), timeout=5.0)
     conn.row_factory = sqlite3.Row
+    # WAL lets the app read while the scheduled job writes. busy_timeout makes a
+    # competing writer wait instead of failing with "database is locked".
     conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("PRAGMA busy_timeout=5000;")
     conn.execute("PRAGMA foreign_keys=ON;")
     return conn
 
@@ -436,6 +459,164 @@ def _current_enrollment(course: Dict[str, Any]) -> Dict[str, Any]:
             if isinstance(enrollment, dict):
                 return enrollment
     return {}
+
+
+# ------------------------------------------------------------- user actions
+
+
+def get_actions(conn: sqlite3.Connection) -> Dict[str, str]:
+    """Map assignment id -> 'done' | 'hidden'."""
+    return {
+        str(row["assignment_id"]): str(row["action"])
+        for row in conn.execute("SELECT assignment_id, action FROM user_actions")
+    }
+
+
+def set_action(conn: sqlite3.Connection, assignment_id: Any, action: str) -> None:
+    if action not in ("done", "hidden"):
+        raise ValueError("action must be 'done' or 'hidden'")
+    conn.execute(
+        """
+        INSERT INTO user_actions (assignment_id, action, created_at)
+        VALUES (?, ?, ?)
+        ON CONFLICT(assignment_id) DO UPDATE SET action=excluded.action, created_at=excluded.created_at
+        """,
+        (str(assignment_id), action, time.time()),
+    )
+    conn.commit()
+
+
+def clear_action(conn: sqlite3.Connection, assignment_id: Any) -> None:
+    conn.execute("DELETE FROM user_actions WHERE assignment_id = ?", (str(assignment_id),))
+    conn.commit()
+
+
+# ------------------------------------------------------------ work sessions
+
+
+def list_sessions(conn: sqlite3.Connection, include_dismissed: bool = False) -> List[Dict[str, Any]]:
+    sql = "SELECT * FROM work_sessions"
+    if not include_dismissed:
+        sql += " WHERE status != 'dismissed'"
+    sql += " ORDER BY start_at ASC"
+    return [dict(row) for row in conn.execute(sql)]
+
+
+def add_session(
+    conn: sqlite3.Connection,
+    assignment_id: Any,
+    course: str,
+    title: str,
+    start_at: str,
+    end_at: str,
+    status: str = "suggested",
+) -> int:
+    cursor = conn.execute(
+        """
+        INSERT INTO work_sessions (assignment_id, course, title, start_at, end_at, status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (str(assignment_id), course, title, start_at, end_at, status, time.time()),
+    )
+    conn.commit()
+    return int(cursor.lastrowid)
+
+
+def update_session(conn: sqlite3.Connection, session_id: int, start_at: str, end_at: str) -> None:
+    conn.execute(
+        "UPDATE work_sessions SET start_at = ?, end_at = ?, status = 'moved' WHERE id = ?",
+        (start_at, end_at, session_id),
+    )
+    conn.commit()
+
+
+def set_session_status(conn: sqlite3.Connection, session_id: int, status: str) -> None:
+    conn.execute("UPDATE work_sessions SET status = ? WHERE id = ?", (status, session_id))
+    conn.commit()
+
+
+def sessions_for(conn: sqlite3.Connection, assignment_id: Any) -> List[Dict[str, Any]]:
+    return [
+        dict(row)
+        for row in conn.execute(
+            "SELECT * FROM work_sessions WHERE assignment_id = ? AND status != 'dismissed'",
+            (str(assignment_id),),
+        )
+    ]
+
+
+def clear_sessions(conn: sqlite3.Connection) -> int:
+    cursor = conn.execute("DELETE FROM work_sessions")
+    conn.commit()
+    return int(cursor.rowcount or 0)
+
+
+# ------------------------------------------------------------ data inventory
+
+
+def grade_estimates(conn: sqlite3.Connection) -> Dict[str, Dict[str, Any]]:
+    """Course percentage computed from graded work.
+
+    Some teachers never publish a running course total (Canvas returns
+    current_score = null). The individual scores are still there, so a
+    points-earned / points-possible figure can be derived. It is an estimate:
+    it ignores assignment-group weighting and drops ungraded work.
+    """
+    estimates: Dict[str, Dict[str, Any]] = {}
+    for row in conn.execute(
+        """
+        SELECT course_id,
+               SUM(score) AS earned,
+               SUM(points_possible) AS possible,
+               COUNT(*) AS graded
+        FROM assignments
+        WHERE score IS NOT NULL AND points_possible > 0
+        GROUP BY course_id
+        """
+    ):
+        possible = float(row["possible"] or 0)
+        if possible <= 0:
+            continue
+        earned = float(row["earned"] or 0)
+        estimates[str(row["course_id"])] = {
+            "earned": round(earned, 2),
+            "possible": round(possible, 2),
+            "percent": round(100.0 * earned / possible, 1),
+            "graded": int(row["graded"] or 0),
+        }
+    return estimates
+
+
+def counts(conn: sqlite3.Connection) -> Dict[str, int]:
+    def one(sql: str) -> int:
+        row = conn.execute(sql).fetchone()
+        return int(row[0]) if row else 0
+
+    return {
+        "courses": one("SELECT COUNT(*) FROM courses"),
+        "assignments": one("SELECT COUNT(*) FROM assignments"),
+        "planner": one("SELECT COUNT(*) FROM planner"),
+        "docs": one("SELECT COUNT(*) FROM docs"),
+        "sessions": one("SELECT COUNT(*) FROM work_sessions"),
+        "actions": one("SELECT COUNT(*) FROM user_actions"),
+        "syncs": one("SELECT COUNT(*) FROM sync_runs"),
+    }
+
+
+def clear_synced_data(conn: sqlite3.Connection) -> None:
+    """Drop everything pulled from Canvas. Settings and Keychain are untouched."""
+    conn.executescript(
+        """
+        DELETE FROM assignments;
+        DELETE FROM planner;
+        DELETE FROM courses;
+        DELETE FROM sync_runs;
+        DELETE FROM meta;
+        DELETE FROM user_actions;
+        DELETE FROM work_sessions;
+        """
+    )
+    conn.commit()
 
 
 def _as_float(value: Any) -> Optional[float]:

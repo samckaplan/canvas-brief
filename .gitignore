@@ -19,3 +19,8 @@ venv/
 
 # macOS
 .DS_Store
+
+# Build artifacts
+dist/
+scratch-shots/
+assets/AppIcon.iconset/

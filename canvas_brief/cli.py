@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from . import briefing as briefing_mod
-from . import config, drivescan, render, store
+from . import config, render, store, syncer
 from .canvas import Canvas, CanvasError
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -102,102 +102,25 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 def cmd_sync(args: argparse.Namespace) -> int:
     cfg = config.load()
-    base_url = cfg.get("canvas_base_url")
-    token = config.get_token()
-
-    if not base_url:
-        print("No Canvas URL configured. Run: canvas-brief config set --base-url <school.instructure.com>")
-        return 2
-    if not token:
-        print("No Canvas token. Run the Keychain command in the README.")
-        return 2
-
-    client = Canvas(base_url, token, verbose=args.verbose)
     conn = store.connect()
     store.init(conn)
-    run_id = store.start_sync(conn)
-
-    now = datetime.now(timezone.utc)
-    start = (now - timedelta(days=30)).date().isoformat()
-    end = (now + timedelta(days=90)).date().isoformat()
-
-    counts: Dict[str, int] = {}
-    problems: List[str] = []
-
     try:
-        courses = client.courses()
-        counts["courses"] = store.upsert_courses(conn, courses)
-        print("courses           {}".format(counts["courses"]))
-
-        total_assignments = 0
-        for index, course in enumerate(courses, start=1):
-            course_id = course.get("id")
-            if course_id is None:
-                continue
-            try:
-                assignments = client.assignments(course_id)
-                total_assignments += store.upsert_assignments(conn, course_id, assignments)
-                print(
-                    "  [{}/{}] {:<38} {} assignments".format(
-                        index, len(courses), str(course.get("name"))[:38], len(assignments)
-                    )
-                )
-            except CanvasError as exc:
-                problems.append("assignments for {}: {}".format(course_id, exc))
-        counts["assignments"] = total_assignments
-
-        try:
-            items = client.planner_items(start, end)
-            counts["planner"] = store.upsert_planner(conn, items)
-            print("planner items     {}".format(counts["planner"]))
-        except CanvasError as exc:
-            problems.append("planner: {}".format(exc))
-            print("planner           unavailable ({})".format(exc.status))
-
-        try:
-            todo = client.todo()
-            counts["todo"] = store.upsert_planner(conn, todo)
-        except CanvasError as exc:
-            problems.append("todo: {}".format(exc))
-
-        # Canvas' own list of work with nothing submitted is the authoritative
-        # "overdue" signal. Everything else past its due date is just history.
-        try:
-            missing = client.missing_submissions()
-            store.clear_missing(conn)
-            ids = [item.get("id") for item in missing if isinstance(item, dict)]
-            counts["missing"] = store.mark_missing(conn, ids)
-            print("missing flagged   {}".format(counts["missing"]))
-        except CanvasError as exc:
-            problems.append("missing_submissions: {}".format(exc))
-
-        docs_dirs = cfg.get("docs_dirs") or []
-        if docs_dirs and not args.skip_docs:
-            print("scanning documents (read-only)...")
-            docs = drivescan.scan(docs_dirs, store.doc_hashes(conn))
-            counts["docs"] = store.upsert_docs(conn, docs)
-            print("documents         {}".format(counts["docs"]))
-
-        config.mark_token_registered(cfg)
-        cfg["last_sync_at"] = time.time()
-        config.save(cfg)
-        store.set_meta(conn, "last_sync", now.isoformat())
-
-        store.finish_sync(conn, run_id, "ok", ", ".join("{}={}".format(k, v) for k, v in counts.items()))
-    except CanvasError as exc:
-        store.finish_sync(conn, run_id, "error", str(exc))
+        result = syncer.run(
+            conn,
+            cfg,
+            verbose=getattr(args, "verbose", False),
+            skip_docs=getattr(args, "skip_docs", False),
+            progress=lambda message: print(message),
+        )
+    except syncer.SyncError as exc:
         print("sync failed: {}".format(exc))
         return 1
     finally:
         conn.close()
 
-    if problems:
-        print("-" * 46)
-        for problem in problems:
-            print("warning: {}".format(problem))
-
-    print("-" * 46)
-    print("done {}".format(json.dumps(counts, sort_keys=True)))
+    for problem in result.get("problems") or []:
+        print("warning: {}".format(problem))
+    print("done {}".format(json.dumps(result.get("counts") or {}, sort_keys=True)))
     return 0
 
 

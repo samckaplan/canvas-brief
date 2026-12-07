@@ -1,0 +1,122 @@
+from __future__ import annotations
+
+import time
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable, Dict, List, Optional
+
+from . import config, drivescan, store
+from .canvas import Canvas, CanvasError
+
+
+class SyncError(Exception):
+    pass
+
+
+def run(
+    conn: Any,
+    cfg: Dict[str, Any],
+    verbose: bool = False,
+    skip_docs: bool = False,
+    progress: Optional[Callable[[str], None]] = None,
+) -> Dict[str, Any]:
+    """Pull Canvas data and scan local documents.
+
+    Shared by the CLI (`canvas-brief sync`), the launchd job (`daily`) and the
+    desktop app's Refresh button, so there is exactly one sync implementation.
+
+    Every Canvas call is a GET. Nothing is written back to Canvas.
+    """
+    base_url = cfg.get("canvas_base_url") or ""
+    token = config.get_token()
+
+    if not base_url:
+        raise SyncError("No Canvas URL configured. Set it in Settings.")
+    if not token:
+        raise SyncError("No Canvas token found in Keychain.")
+
+    def note(message: str) -> None:
+        if progress:
+            progress(message)
+        if verbose:
+            print(message)
+
+    client = Canvas(base_url, token, verbose=verbose)
+    now = datetime.now(timezone.utc)
+    start = (now - timedelta(days=30)).date().isoformat()
+    end = (now + timedelta(days=120)).date().isoformat()
+
+    counts: Dict[str, int] = {}
+    problems: List[str] = []
+    run_id = store.start_sync(conn)
+
+    try:
+        note("Fetching courses...")
+        courses = client.courses()
+        counts["courses"] = store.upsert_courses(conn, courses)
+
+        total = 0
+        for index, course in enumerate(courses, start=1):
+            course_id = course.get("id")
+            if course_id is None:
+                continue
+            note(
+                "Assignments {}/{}: {}".format(
+                    index, len(courses), str(course.get("name"))[:40]
+                )
+            )
+            try:
+                assignments = client.assignments(course_id)
+                total += store.upsert_assignments(conn, course_id, assignments)
+            except CanvasError as exc:
+                problems.append("assignments for {}: {}".format(course_id, exc))
+        counts["assignments"] = total
+
+        note("Fetching planner...")
+        try:
+            items = client.planner_items(start, end)
+            counts["planner"] = store.upsert_planner(conn, items)
+        except CanvasError as exc:
+            problems.append("planner: {}".format(exc))
+
+        note("Fetching to-do list...")
+        try:
+            counts["todo"] = store.upsert_planner(conn, client.todo())
+        except CanvasError as exc:
+            problems.append("todo: {}".format(exc))
+
+        # Canvas' own missing list is the authority on what you actually owe.
+        note("Checking missing work...")
+        try:
+            missing = client.missing_submissions()
+            store.clear_missing(conn)
+            counts["missing"] = store.mark_missing(
+                conn, [item.get("id") for item in missing if isinstance(item, dict)]
+            )
+        except CanvasError as exc:
+            problems.append("missing_submissions: {}".format(exc))
+
+        docs_dirs = cfg.get("docs_dirs") or []
+        if docs_dirs and not skip_docs:
+            note("Scanning documents (read-only)...")
+            documents = drivescan.scan(docs_dirs, store.doc_hashes(conn))
+            counts["docs"] = store.upsert_docs(conn, documents)
+
+        config.mark_token_registered(cfg)
+        cfg["last_sync_at"] = time.time()
+        config.save(cfg)
+        store.set_meta(conn, "last_sync", now.isoformat())
+
+        store.finish_sync(conn, run_id, "ok", str(counts))
+        return {
+            "ok": True,
+            "counts": counts,
+            "problems": problems,
+            "finished_at": now.isoformat(),
+            "rate_remaining": client.rate_remaining,
+        }
+    except CanvasError as exc:
+        store.finish_sync(conn, run_id, "error", str(exc))
+        raise SyncError(str(exc))
+    except Exception as exc:
+        store.finish_sync(conn, run_id, "error", "{}: {}".format(type(exc).__name__, exc))
+        raise
