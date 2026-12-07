@@ -408,5 +408,58 @@ class TestPrivacy(ViewTestCase):
         self.assertEqual(counts["courses"], 0)
 
 
+class TestDocumentAttachment(ViewTestCase):
+    def add_doc(self, path: str, title: str, excerpt: str) -> None:
+        store.upsert_docs(
+            self.conn,
+            [{"path": path, "title": title, "excerpt": excerpt, "mtime": 1.0, "size": 1}],
+        )
+
+    def test_recommendation_carries_the_matching_file(self):
+        self.add_course(1, "Physics")
+        self.add_assignment("a1", 1, "Pendulum Beats Lab", timedelta(days=1), points=20)
+        self.add_doc(
+            "/Users/x/School/GoogleDocs/Documents/Pendulum-Beats-Lab-Report.docx",
+            "Pendulum Beats Lab Report",
+            "beats per minute of the pendulum, measured three times",
+        )
+        recs = views.recommend(self.conn, self.cfg)
+        self.assertEqual(len(recs), 1)
+        titles = [f["title"] for f in recs[0]["files"]]
+        self.assertIn("Pendulum Beats Lab Report", titles)
+
+    def test_unrelated_document_is_not_attached(self):
+        self.add_course(1, "Physics")
+        self.add_assignment("a1", 1, "Pendulum Beats Lab", timedelta(days=1), points=20)
+        self.add_doc(
+            "/Users/x/School/GoogleDocs/Documents/Ancient-Rome-Essay.docx",
+            "Ancient Rome Essay",
+            "aqueducts, legions, and the senate of the republic",
+        )
+        recs = views.recommend(self.conn, self.cfg)
+        self.assertEqual(recs[0]["files"], [])
+
+    def test_dashboard_reports_the_library(self):
+        self.add_course(1, "Physics")
+        self.add_doc("/Users/x/School/a.docx", "A", "word word word")
+        self.add_doc("/Users/x/School/b.pptx", "B", "word word words")
+        data = views.dashboard(self.conn, self.cfg)
+        self.assertEqual(data["library"]["indexed"], 2)
+        self.assertEqual(data["library"]["kinds"], {"doc": 1, "slides": 1})
+
+    def test_search_is_all_words(self):
+        self.add_doc("/Users/x/School/gold-rush-notes.docx", "Gold Rush Notes", "mining camps")
+        self.add_doc("/Users/x/School/rome.docx", "Rome", "aqueducts")
+        hit = views.search_docs(self.conn, "gold mining")
+        self.assertEqual(len(hit["results"]), 1)
+        miss = views.search_docs(self.conn, "gold aqueducts")
+        self.assertEqual(miss["results"], [])
+
+    def test_reveal_refuses_unknown_paths(self):
+        result = views.reveal_doc(self.conn, "/etc/passwd")
+        self.assertFalse(result["ok"])
+        self.assertIn("index", result["error"].lower())
+
+
 if __name__ == "__main__":
     unittest.main()

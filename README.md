@@ -216,6 +216,10 @@ Every chip shows the words that matched, so a wrong match is obvious rather
 than mysterious. Clicking a chip reveals the file in Finder; the app only ever
 touches paths it indexed itself.
 
+The same matching feeds the **daily brief** (`brief.html`, what the scheduled
+job renders), so even the unattended page says *"this file is already on your
+Mac"* under each deadline, not just *"this is due"*.
+
 Measured on this machine's library (777 files):
 
 ```
@@ -424,6 +428,6 @@ the missing list. Ambiguous past-due items are shown separately, muted.
 ```bash
 python3 -m venv .venv && .venv/bin/pip install pywebview
 python3 -m compileall canvas_brief
-python3 -m unittest discover -s tests -v      # 24 tests
+python3 -m unittest discover -s tests -v      # 80 tests
 python3 tools/make_icon.py                    # regenerate assets/AppIcon.icns
 ```

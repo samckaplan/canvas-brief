@@ -4,7 +4,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Set
 
-from . import store
+from . import docmatch, store
 from .priority import hours_until, parse_when, score_item
 
 # Planner entry types that are not work you can do anything about.
@@ -148,6 +148,12 @@ def assemble(
     overdue.sort(key=lambda item: (-float(item["score"]), item.get("due") or ""))
     upcoming.sort(key=lambda item: (-float(item["score"]), item.get("due") or ""))
     stale.sort(key=lambda item: item.get("due") or "")
+
+    # Put the student's own files on the work they belong to, so the briefing
+    # can say "this is already on your Mac" instead of only "this is due".
+    library = store.doc_search_rows(conn)
+    for item in overdue + upcoming + stale:
+        item["files"] = docmatch.match(library, item.get("title") or "", item.get("course") or "", limit=3)
 
     urgent = [i for i in upcoming if 0 <= (i.get("hours") or 0) <= urgent_hours]
     this_week = [i for i in upcoming if urgent_hours < (i.get("hours") or 0) <= horizon_days * 24]

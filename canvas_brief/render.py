@@ -47,6 +47,9 @@ h2.warm { color: var(--warm); }
 .when { white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 0.82rem; color: var(--muted); }
 .when.hot { color: var(--hot); font-weight: 600; }
 .why { color: var(--muted); font-size: 0.78rem; margin-top: 6px; font-style: italic; }
+.dfiles { margin-top: 8px; color: var(--muted); font-size: 0.78rem; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.fchip { display: inline-flex; align-items: center; gap: 5px; background: var(--accent-soft, #e8f0ec); color: var(--ink); border-radius: 999px; padding: 3px 10px 3px 4px; font-size: 0.76rem; }
+.fkind { font-size: 0.62rem; font-weight: 700; letter-spacing: 0.05em; background: var(--panel, #fff); border-radius: 999px; padding: 2px 5px; }
 table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
 td, th { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); }
 th { color: var(--muted); font-weight: 600; font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.06em; }
@@ -97,6 +100,28 @@ def human_due(hours: Optional[float], due_text: Optional[str]) -> str:
     return "due in {:.0f}d".format(hours / 24)
 
 
+KIND_LABEL = {
+    "doc": "DOC", "pdf": "PDF", "slides": "SLIDES", "sheet": "SHEET",
+    "page": "PAGE", "text": "TEXT", "file": "FILE",
+}
+
+
+def files_html(item: Dict[str, Any]) -> str:
+    """The student's own files that appear to belong to this item."""
+    files = item.get("files") or []
+    if not files:
+        return ""
+    chips = "".join(
+        "<span class='fchip' title='{path}'><span class='fkind'>{kind}</span>{name}</span>".format(
+            path=esc(file.get("path") or ""),
+            kind=esc(KIND_LABEL.get(file.get("kind") or "file", "FILE")),
+            name=esc(file.get("title") or ""),
+        )
+        for file in files
+    )
+    return "<div class='dfiles'>Already on this Mac: {}</div>".format(chips)
+
+
 def item_card(item: Dict[str, Any], tone: str = "") -> str:
     hours = item.get("hours")
     overdue = hours is not None and hours < 0
@@ -127,6 +152,7 @@ def item_card(item: Dict[str, Any], tone: str = "") -> str:
         '<span class="{when_class}">{when}</span></div>'
         '<div class="meta">{meta}</div>'
         "{why}"
+        "{files}"
         "</div>"
     ).format(
         tone=tone,
@@ -135,6 +161,7 @@ def item_card(item: Dict[str, Any], tone: str = "") -> str:
         when=esc(human_due(hours, item.get("due"))),
         meta=esc(" · ".join(meta_bits)),
         why=why_html,
+        files=files_html(item),
     )
 
 
@@ -184,11 +211,12 @@ def build(
             parts.append(
                 "<li><span class='pwhen{hot}'>{when}</span>"
                 "<span class='ptitle'>{title}</span><br>"
-                "<span class='pmeta'>{meta}</span></li>".format(
+                "<span class='pmeta'>{meta}</span>{files}</li>".format(
                     hot=" hot" if hot else "",
                     when=esc(human_due(hours, item.get("due"))),
                     title=esc(item.get("title") or "Untitled"),
                     meta=esc(meta),
+                    files=files_html(item),
                 )
             )
         parts.append("</ol>")
