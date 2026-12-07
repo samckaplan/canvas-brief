@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from . import briefing as briefing_mod
-from . import config, render, store, syncer
+from . import config, docmatch, drivescan, render, store, syncer
 from .canvas import Canvas, CanvasError
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -68,6 +68,19 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                 ok = False
     else:
         print("docs dir          none configured (optional)")
+
+    # What is actually indexed, not what is merely on disk. These can differ:
+    # Google-native stubs and zero-length cloud placeholders have no text.
+    try:
+        check = store.connect()
+        store.init(check)
+        try:
+            indexed = len(store.doc_search_rows(check))
+        finally:
+            check.close()
+        print("docs indexed      {} (searchable: canvas-brief find <words>)".format(indexed))
+    except Exception:  # noqa: BLE001 - doctor must never crash
+        pass
 
     if base_url and token:
         print("-" * 46)
@@ -213,6 +226,29 @@ def cmd_ingest(args: argparse.Namespace) -> int:
                 report["scanned"], len(report["new"]), len(report["changed"]), len(report["removed"])
             )
         )
+    return 0
+
+
+def cmd_find(args: argparse.Namespace) -> int:
+    """Search the local document index. Read-only, offline, no Canvas."""
+    conn = store.connect()
+    store.init(conn)
+    try:
+        docs = store.doc_search_rows(conn)
+        results = docmatch.search(docs, args.query, limit=args.limit)
+    finally:
+        conn.close()
+
+    if not results:
+        print("no file matches '{}' ({} indexed)".format(args.query, len(docs)))
+        return 1
+    print("{} match(es) for '{}' of {} indexed\n".format(len(results), args.query, len(docs)))
+    for hit in results:
+        print("{}  {}".format(hit["kind"].upper().ljust(6), hit["title"]))
+        folder = hit["folder"].replace(str(Path.home()), "~")
+        print("      {}".format(folder))
+        if args.text and hit.get("snippet"):
+            print("      {}".format(hit["snippet"]))
     return 0
 
 
@@ -546,6 +582,12 @@ def build_parser() -> argparse.ArgumentParser:
     rescan = sub.add_parser("rescan", help="rescan local document folders only (no Canvas)")
     rescan.add_argument("--verbose", action="store_true")
     rescan.set_defaults(func=cmd_rescan)
+
+    find = sub.add_parser("find", help="search your indexed documents (offline, read-only)")
+    find.add_argument("query", help="words to look for; all must appear")
+    find.add_argument("--limit", type=int, default=25)
+    find.add_argument("--text", action="store_true", help="show a snippet from the file")
+    find.set_defaults(func=cmd_find)
 
     ingest = sub.add_parser(
         "ingest", help="copy documents out of a synced cloud folder into a local one"

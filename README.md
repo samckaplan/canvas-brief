@@ -397,6 +397,7 @@ New documents created after the export need re-exporting the same way.
 | `brief` | Render `brief.html` (`--open`) |
 | `daily` | Sync then render — what the scheduler runs |
 | `rescan` | Rescan local document folders only — no Canvas calls |
+| `find <words>` | Search your indexed files (`--text` shows a snippet) — offline, no Canvas |
 | `ingest` | Copy documents out of a cloud folder into a local one |
 | `schedule` | Install the launchd job; `--docs-every 30` adds a rescan timer |
 | `config` | `--base-url`, `--docs-dir`, `--show` |
@@ -428,6 +429,6 @@ the missing list. Ambiguous past-due items are shown separately, muted.
 ```bash
 python3 -m venv .venv && .venv/bin/pip install pywebview
 python3 -m compileall canvas_brief
-python3 -m unittest discover -s tests -v      # 80 tests
+python3 -m unittest discover -s tests -v      # 83 tests
 python3 tools/make_icon.py                    # regenerate assets/AppIcon.icns
 ```
