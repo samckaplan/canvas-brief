@@ -250,6 +250,14 @@ def cmd_brief(args: argparse.Namespace) -> int:
 # ------------------------------------------------------------------- schedule
 
 
+def cmd_daily(args: argparse.Namespace) -> int:
+    """Sync then render. This is what the scheduled job runs."""
+    code = cmd_sync(args)
+    if code != 0:
+        return code
+    return cmd_brief(argparse.Namespace(output=None, open=False))
+
+
 def cmd_schedule(args: argparse.Namespace) -> int:
     plist_name = LAUNCH_AGENT_LABEL + ".plist"
     target = Path.home() / "Library" / "LaunchAgents" / plist_name
@@ -263,8 +271,8 @@ def cmd_schedule(args: argparse.Namespace) -> int:
             print("nothing scheduled")
         return 0
 
-    hour = str(args.hour)
-    minute = str(args.minute)
+    hour = int(args.hour)
+    minute = int(args.minute)
     python = sys.executable or "/usr/bin/python3"
     log_dir = config.home() / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
@@ -279,7 +287,7 @@ def cmd_schedule(args: argparse.Namespace) -> int:
     <string>{python}</string>
     <string>-m</string>
     <string>canvas_brief</string>
-    <string>sync</string>
+    <string>daily</string>
   </array>
   <key>WorkingDirectory</key><string>{root}</string>
   <key>EnvironmentVariables</key>
@@ -363,6 +371,11 @@ def build_parser() -> argparse.ArgumentParser:
     sync.add_argument("--verbose", action="store_true")
     sync.add_argument("--skip-docs", action="store_true", help="don't scan local folders")
     sync.set_defaults(func=cmd_sync)
+
+    daily = sub.add_parser("daily", help="sync then render (used by the scheduler)")
+    daily.add_argument("--verbose", action="store_true")
+    daily.add_argument("--skip-docs", action="store_true")
+    daily.set_defaults(func=cmd_daily)
 
     brief = sub.add_parser("brief", help="render today's briefing from the local database")
     brief.add_argument("--open", action="store_true", help="open it in the browser")
