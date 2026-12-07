@@ -372,3 +372,10 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-so
 .file-chip:hover { border-color: var(--accent); }
 .file-chip .file-kind { background: var(--panel); margin: 0; }
 .file-name { font-size: 11.5px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Google-native entries are links to the live doc, not files on disk. */
+.file-chip.drive { background: #e8eef7; }
+@media (prefers-color-scheme: dark) { .file-chip.drive { background: #1b2434; } }
+.doc-hit.drive .doc-hit-title { color: var(--accent); }
+.doc-hit-open { flex: none; font-size: 10.5px; color: var(--muted); margin-left: auto; padding-left: 8px; align-self: center; }
+.doc-hit { position: relative; }

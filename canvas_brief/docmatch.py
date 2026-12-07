@@ -85,6 +85,18 @@ def _snippet(text: str, words: Iterable[str], width: int = 180) -> str:
 
 
 def _kind(path: str) -> str:
+    from . import native
+
+    if native.is_native_path(path):
+        parsed = native.split_path(path)
+        kind = parsed[0] if parsed else ""
+        return {
+            "document": "doc",
+            "spreadsheet": "sheet",
+            "presentation": "slides",
+            "form": "form",
+            "drawing": "drawing",
+        }.get(kind, "drive")
     suffix = (path.rsplit(".", 1)[-1] if "." in path else "").lower()
     return {
         "docx": "doc",
@@ -102,16 +114,22 @@ def _kind(path: str) -> str:
 
 
 def _public(doc: Dict[str, Any], score: int, hits: List[str], snippet: str) -> Dict[str, Any]:
+    from . import native
+
     path = str(doc.get("path") or "")
+    is_drive = native.is_native_path(path)
+    url = doc.get("url") or (native.url_for(path) if is_drive else "")
     return {
         "path": path,
         "title": doc.get("title") or path.rsplit("/", 1)[-1],
-        "folder": path.rsplit("/", 1)[0] if "/" in path else "",
+        "folder": path.rsplit("/", 1)[0] if ("/" in path and not is_drive) else "",
         "kind": _kind(path),
         "score": score,
         "hits": hits[:4],
         "snippet": snippet,
         "modified": doc.get("mtime") or 0,
+        "url": url or "",
+        "is_drive": is_drive,
     }
 
 

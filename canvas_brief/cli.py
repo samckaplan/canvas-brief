@@ -270,19 +270,24 @@ def cmd_ingest(args: argparse.Namespace) -> int:
     for message in result["failed"][:10]:
         print("  ! {}".format(message))
 
-    # Index what we just copied, so the briefing reflects it immediately.
-    if not args.no_scan:
-        conn = store.connect()
-        store.init(conn)
-        try:
+    conn = store.connect()
+    store.init(conn)
+    try:
+        # Index the Google-native files as links, so Docs/Sheets/Slides show up
+        # even though they are pointers, not files.
+        links = views.index_drive_links(conn, cfg)
+        print("drive links indexed: {}".format(links))
+
+        # Index what we just copied, so the briefing reflects it immediately.
+        if not args.no_scan:
             report = syncer.scan_documents(conn, cfg, note=print if args.verbose else None)
-        finally:
-            conn.close()
-        print(
-            "rescan: {} files | new {} | changed {} | removed {}".format(
-                report["scanned"], len(report["new"]), len(report["changed"]), len(report["removed"])
+            print(
+                "rescan: {} files | new {} | changed {} | removed {}".format(
+                    report["scanned"], len(report["new"]), len(report["changed"]), len(report["removed"])
+                )
             )
-        )
+    finally:
+        conn.close()
     return 0
 
 

@@ -27,14 +27,24 @@ const KIND_LABEL = {
   page: "PAGE", text: "TEXT", file: "FILE",
 };
 
+/* A Drive pointer opens the real document; a disk file opens in Finder. */
+function fileKind(file) {
+  if (file.is_drive) return "DRIVE";
+  return KIND_LABEL[file.kind] || "FILE";
+}
+
+function fileAction(file) {
+  return file.is_drive ? "Open in Drive" : "Show in Finder";
+}
+
 /* Your own files, shown next to the assignment they probably belong to. */
 function filesHtml(files) {
   if (!files || !files.length) return "";
   return (
     '<div class="files">' +
       files.map((file) =>
-        '<button class="file-chip" data-reveal="' + esc(file.path) + '" title="' + esc(file.path) + '">' +
-          '<span class="file-kind">' + esc(KIND_LABEL[file.kind] || "FILE") + "</span>" +
+        '<button class="file-chip' + (file.is_drive ? " drive" : "") + '" data-reveal="' + esc(file.path) + '" title="' + esc(fileAction(file) + ": " + file.title) + '">' +
+          '<span class="file-kind">' + esc(fileKind(file)) + "</span>" +
           '<span class="file-name">' + esc(file.title) + "</span>" +
         "</button>"
       ).join("") +
@@ -245,15 +255,18 @@ function renderSearch(data) {
   }
   hint.textContent = results.length + " of " + data.indexed + " indexed";
   box.innerHTML = results.map((file) => {
-    const folder = (file.folder || "").replace(/^\/Users\/[^/]+/, "~");
+    const folder = file.is_drive
+      ? "Google Drive"
+      : (file.folder || "").replace(/^\/Users\/[^/]+/, "~");
     return (
-      '<button class="doc-hit" data-reveal="' + esc(file.path) + '">' +
-        '<span class="file-kind">' + esc(KIND_LABEL[file.kind] || "FILE") + "</span>" +
+      '<button class="doc-hit' + (file.is_drive ? " drive" : "") + '" data-reveal="' + esc(file.path) + '">' +
+        '<span class="file-kind">' + esc(fileKind(file)) + "</span>" +
         '<span class="doc-hit-body">' +
           '<span class="doc-hit-title">' + esc(file.title) + "</span>" +
           '<span class="doc-hit-folder">' + esc(folder) + "</span>" +
-          (file.snippet ? '<span class="doc-hit-snippet">' + esc(file.snippet) + "</span>" : "") +
+          (file.snippet && !file.is_drive ? '<span class="doc-hit-snippet">' + esc(file.snippet) + "</span>" : "") +
         "</span>" +
+        '<span class="doc-hit-open">' + esc(file.is_drive ? "open ↗" : "show") + "</span>" +
       "</button>"
     );
   }).join("");
@@ -422,8 +435,11 @@ async function loadSettings() {
   if (indexed) {
     const kinds = data.indexed_kinds || {};
     const parts = Object.keys(kinds).sort().map((k) => kinds[k] + " " + k);
+    const drive = data.drive_links || 0;
     indexed.textContent = data.indexed
-      ? data.indexed + " documents indexed and searchable" + (parts.length ? " · " + parts.join(", ") : "")
+      ? data.indexed + " files indexed and searchable" +
+        (drive ? " · " + drive + " are live Drive links (open in Google Drive)" : "") +
+        (parts.length ? " · " + parts.join(", ") : "")
       : "Nothing indexed yet — add a folder and rescan.";
   }
   docs.innerHTML = details.length

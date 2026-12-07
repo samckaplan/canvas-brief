@@ -192,6 +192,44 @@ exactly like deleted files, so the scanner classifies them explicitly and
 reports them as *"in Drive, not downloaded"* rather than deleting them. On this
 machine that was 6 files, including real coursework.
 
+### Where your files are: links, not copies (important)
+
+The first version of this exported Google Docs to local `.docx`/`.pptx`/`.xlsx`
+files and indexed those. That is the wrong shape for the job. It duplicates
+everything, it goes stale the moment the student edits a doc, and it can only
+ever capture files that are *exportable* — a doc shared with you for viewing
+cannot be exported at all.
+
+What actually answers "where is this thing?", given the student is already
+signed into Google in their browser, is the **link**:
+
+* every `.gdoc` / `.gsheet` / `.gslides` on disk is a tiny JSON stub carrying
+  the real document id,
+* so the app reads that id and indexes a pointer, `gdrive://document/<id>`,
+* which is *searchable and matchable exactly like a file*, and
+* opening it opens the **live document in the browser** — always current, no
+  copy, no download, no staleness.
+
+That is ``canvas_brief/native.py``. It reads only the stub (a few hundred
+bytes, no network, no credential) and builds the real Drive URL. The result on
+this machine:
+
+| | count |
+| --- | --- |
+| Google-native files on Drive | 1,182 |
+| indexed as live links | 1,179 |
+| local documents (PDF/DOCX/uploaded) | 744 |
+
+Matching improved measurably once links were included: assignments with at
+least one located file went from 80 to 99, and it now finds documents that the
+old export could never reach — e.g. *"Step 6: Museum Piece"* resolves to the
+real *"Copy of Step 6: Museum Piece Final Submission"*, which was shared
+view-only and had never been downloadable.
+
+The local-copy export path still exists (see below) and is useful for the
+handful of files that are not Google-native, but links are the default because
+they are the honest answer to the question.
+
 ### Matching files to assignments
 
 Indexing is only half the job. The dashboard now puts the student's **own
@@ -220,11 +258,12 @@ The same matching feeds the **daily brief** (`brief.html`, what the scheduled
 job renders), so even the unattended page says *"this file is already on your
 Mac"* under each deadline, not just *"this is due"*.
 
-Measured on this machine's library (744 files):
+Measured on this machine's library (1,923 entries: 744 local files + 1,179 Drive
+links):
 
 ```
-dashboard build (incl. matching all open tasks)   0.04s
-keyword search over 744 files                     0.00s
+dashboard build (incl. matching all open tasks)   0.06s
+keyword search over 1,923 entries                 0.004s
 ```
 
 The Settings file count includes them, so the number there matches what a rescan
@@ -432,6 +471,6 @@ the missing list. Ambiguous past-due items are shown separately, muted.
 ```bash
 python3 -m venv .venv && .venv/bin/pip install pywebview
 python3 -m compileall canvas_brief
-python3 -m unittest discover -s tests -v      # 105 tests
+python3 -m unittest discover -s tests -v      # 130 tests
 python3 tools/make_icon.py                    # regenerate assets/AppIcon.icns
 ```

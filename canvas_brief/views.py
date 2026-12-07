@@ -217,7 +217,21 @@ def search_docs(conn: Any, query: str, limit: int = 25) -> Dict[str, Any]:
 
 
 def reveal_doc(conn: Any, path: str) -> Dict[str, Any]:
-    """Show a file in Finder. Only paths we indexed are ever touched."""
+    """Show a file in Finder, or open a Google-native file in the browser.
+
+    Only paths we indexed are ever touched. For a ``gdrive://`` pointer there is
+    no local file: the real document lives in Drive, so we open its URL in the
+    student's browser (already signed in) instead of pretending a file exists.
+    """
+    from . import native
+
+    if native.is_native_path(path):
+        url = native.url_for(path)
+        if not url:
+            return {"ok": False, "error": "That Drive link is not one we can build."}
+        webbrowser.open(url)
+        return {"ok": True, "opened": url}
+
     row = store.doc_by_path(conn, path)
     if not row:
         return {"ok": False, "error": "That file is not in the index any more."}
@@ -598,6 +612,7 @@ def settings(conn: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
         "docs": dir_details,
         "indexed": len(indexed_docs),
         "indexed_kinds": docmatch.count_indexed(indexed_docs),
+        "drive_links": store.count_google_docs(conn),
         "recovered": store.last_recovery(),
         "docs_rescan_minutes": int(cfg.get("docs_rescan_minutes", 0)),
         "last_scan": _scan_text(scan),
@@ -681,7 +696,7 @@ def rescan_docs(conn: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def ingest_documents(conn: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
-    """Copy new uploads from the cloud folder into the local one, then rescan.
+    """Pull new uploads from the cloud folder into the local one, then rescan.
 
     This is the app-side counterpart of the ``ingest`` command. It matters
     because the *launchd* job cannot read ``~/Library/CloudStorage`` — macOS
@@ -689,26 +704,65 @@ def ingest_documents(conn: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
     mount is readable. So opening the app (or pressing Refresh) is what actually
     pulls newly uploaded PDFs, DOCX, etc. into ``~/School``, where the scheduler
     can then keep them indexed.
+
+    It also indexes the Google-native files (Docs/Sheets/Slides) as *links*, so
+    the briefing can point at the real document in Drive. Those are never
+    downloaded: the stub on disk carries the document id, and the student opens
+    the live document in their browser.
     """
     sources = [str(s) for s in (cfg.get("ingest_from") or [])]
     dest = cfg.get("ingest_to")
-    if not sources or not dest:
-        return {"ok": False, "skipped": True, "reason": "no ingest folder configured"}
-    try:
-        result = ingest.copy_documents(sources, str(dest), max_files=int(cfg.get("google_max_files") or 2000))
-    except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "error": str(exc)}
+    if not sources:
+        return {"ok": False, "skipped": True, "reason": "no Drive folder configured"}
+
+    # 1. Google-native files -> links (always current, nothing downloaded).
+    links = index_drive_links(conn, cfg)
+
+    # 2. Everything else -> a local copy, when a destination is configured.
+    copied = 0
+    failed = 0
+    skipped_cloud = 0
+    skipped_same = 0
+    if dest:
+        try:
+            result = ingest.copy_documents(
+                sources, str(dest), max_files=int(cfg.get("google_max_files") or 2000)
+            )
+            copied = result.get("copied", 0)
+            failed = len(result.get("failed") or [])
+            skipped_cloud = result.get("cloud_only", 0)
+            skipped_same = result.get("unchanged", 0)
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": str(exc), "links": links}
+
     scan = rescan_docs(conn, cfg) if (cfg.get("docs_dirs") or []) else {}
     return {
         "ok": True,
-        "copied": result.get("copied", 0),
-        "skipped_same": result.get("unchanged", 0),
-        "skipped_cloud": result.get("cloud_only", 0),
-        "skipped_newer": result.get("newer_local", 0),
-        "failed": len(result.get("failed") or []),
+        "copied": copied,
+        "skipped_same": skipped_same,
+        "skipped_cloud": skipped_cloud,
+        "failed": failed,
+        "links": links,
         "scanned": scan.get("scanned"),
         "new": scan.get("new"),
     }
+
+
+def index_drive_links(conn: Any, cfg: Dict[str, Any]) -> int:
+    """Index Google-native files (Docs/Sheets/Slides) as openable Drive links.
+
+    Reads only the tiny stub each file sits behind, so this is instant and needs
+    no network. Returns how many links are now indexed.
+    """
+    from . import native
+
+    roots = [str(s) for s in (cfg.get("ingest_from") or [])]
+    if not roots:
+        return 0
+    documents = native.scan(roots)
+    if documents:
+        store.upsert_docs(conn, documents)
+    return len(documents)
 
 
 def google_status(conn: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
