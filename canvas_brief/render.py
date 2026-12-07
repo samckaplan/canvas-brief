@@ -38,6 +38,7 @@ h2.warm { color: var(--warm); }
 .card.lead { border-left: 3px solid var(--accent); }
 .card.hot { border-left: 3px solid var(--hot); }
 .card.warm { border-left: 3px solid var(--warm); }
+.card.muted { border-left: 3px solid var(--line); opacity: 0.75; }
 .row { display: flex; gap: 12px; align-items: baseline; justify-content: space-between; }
 .title { font-weight: 600; }
 .title a { color: inherit; text-decoration: none; border-bottom: 1px solid var(--line); }
@@ -213,6 +214,20 @@ def build(
             parts.append(item_card(item))
     else:
         parts.append("<div class='empty'>Nothing else on the horizon.</div>")
+
+    stale = briefing.get("stale") or []
+    if stale:
+        extra = ""
+        if briefing.get("stale_count", 0) > len(stale):
+            extra = " ({} more not shown)".format(briefing["stale_count"] - len(stale))
+        parts.append("<h2>Past due, nothing recorded{}</h2>".format(extra))
+        parts.append(
+            "<div class='empty'>Canvas shows no submission for these, but also no "
+            "missing flag — they were probably collected in class. Check before "
+            "spending time on them.</div>"
+        )
+        for item in stale:
+            parts.append(item_card(item, tone="muted"))
 
     courses = briefing.get("courses") or []
     parts.append("<h2>Course pulse</h2>")

@@ -160,6 +160,17 @@ def cmd_sync(args: argparse.Namespace) -> int:
         except CanvasError as exc:
             problems.append("todo: {}".format(exc))
 
+        # Canvas' own list of work with nothing submitted is the authoritative
+        # "overdue" signal. Everything else past its due date is just history.
+        try:
+            missing = client.missing_submissions()
+            store.clear_missing(conn)
+            ids = [item.get("id") for item in missing if isinstance(item, dict)]
+            counts["missing"] = store.mark_missing(conn, ids)
+            print("missing flagged   {}".format(counts["missing"]))
+        except CanvasError as exc:
+            problems.append("missing_submissions: {}".format(exc))
+
         docs_dirs = cfg.get("docs_dirs") or []
         if docs_dirs and not args.skip_docs:
             print("scanning documents (read-only)...")

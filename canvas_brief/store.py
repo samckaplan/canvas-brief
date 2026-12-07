@@ -331,20 +331,70 @@ def finish_sync(conn: sqlite3.Connection, run_id: int, status: str, detail: str 
 # ------------------------------------------------------------- query helpers
 
 
-def upcoming_assignments(conn: sqlite3.Connection, limit: int = 200) -> List[sqlite3.Row]:
-    return list(
-        conn.execute(
+def assignments_between(
+    conn: sqlite3.Connection, since: Optional[str] = None, limit: int = 5000
+) -> List[sqlite3.Row]:
+    """Assignments due after `since`, oldest first.
+
+    No aggressive LIMIT here: an earlier version capped at 200 rows sorted
+    oldest-first, which silently dropped recent assignments off the end.
+    """
+    sql = """
+        SELECT a.*, c.name AS course_name, c.current_score AS course_score
+        FROM assignments a
+        LEFT JOIN courses c ON c.id = a.course_id
+        WHERE a.due_at != ''
+    """
+    params: List[Any] = []
+    if since:
+        sql += " AND a.due_at >= ?"
+        params.append(since)
+    sql += " ORDER BY a.due_at ASC LIMIT ?"
+    params.append(limit)
+    return list(conn.execute(sql, params))
+
+
+def assignment_ids(conn: sqlite3.Connection) -> set:
+    return {str(row[0]) for row in conn.execute("SELECT id FROM assignments")}
+
+
+def done_assignment_ids(conn: sqlite3.Connection) -> set:
+    """Assignments that are finished: submitted, graded, or holding a score.
+
+    Canvas's own grading state is the authority here. Treating "past the due
+    date" as "overdue" produced a briefing full of work that was already done.
+    """
+    return {
+        str(row[0])
+        for row in conn.execute(
             """
-            SELECT a.*, c.name AS course_name, c.current_score AS course_score
-            FROM assignments a
-            LEFT JOIN courses c ON c.id = a.course_id
-            WHERE a.due_at != ''
-            ORDER BY a.due_at ASC
-            LIMIT ?
-            """,
-            (limit,),
+            SELECT id FROM assignments
+            WHERE has_submitted = 1 OR graded = 1 OR score IS NOT NULL
+            """
         )
+    }
+
+
+def clear_missing(conn: sqlite3.Connection) -> None:
+    conn.execute("UPDATE assignments SET missing = 0")
+    conn.commit()
+
+
+def mark_missing(conn: sqlite3.Connection, ids: Iterable[Any]) -> int:
+    """Flag assignments that Canvas' missing_submissions endpoint reports."""
+    clean = [str(item) for item in ids if item not in (None, "")]
+    if not clean:
+        return 0
+    placeholders = ",".join("?" for _ in clean)
+    cursor = conn.execute(
+        "UPDATE assignments SET missing = 1 WHERE id IN ({})".format(placeholders), clean
     )
+    conn.commit()
+    return int(cursor.rowcount or 0)
+
+
+def upcoming_assignments(conn: sqlite3.Connection, limit: int = 5000) -> List[sqlite3.Row]:
+    return assignments_between(conn, limit=limit)
 
 
 def upcoming_planner(conn: sqlite3.Connection, limit: int = 300) -> List[sqlite3.Row]:
