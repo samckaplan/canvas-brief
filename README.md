@@ -1,5 +1,7 @@
 # canvas-brief
 
+MIT licensed — see [LICENSE](LICENSE).
+
 A daily study briefing built from your Canvas data and your own course files. Runs entirely on your Mac.
 
 Two front ends, one engine:
