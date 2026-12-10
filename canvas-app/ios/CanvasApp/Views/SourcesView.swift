@@ -97,6 +97,8 @@ struct SourcesView: View {
                     Text("Remote MCP servers (Streamable HTTP) give the cloud model live, read-only tools, for example a hosted Canvas MCP. Write tools are never offered.")
                 }
 
+                CourseFilesSection()
+
                 Section {
                     ForEach(PushTarget.allCases) { target in
                         Toggle(target.title, isOn: Binding(
@@ -531,5 +533,33 @@ private struct MCPServerEditor: View {
         } catch {
             result = error.localizedDescription
         }
+    }
+}
+
+private struct CourseFilesSection: View {
+    @State private var picking = false
+    @State private var query = ""
+    private var files: CourseFiles { .shared }
+
+    var body: some View {
+        Section {
+            Button(files.hasFolder ? "Change folder" : "Choose folder", systemImage: "folder") { picking = true }.rowButton()
+            if files.hasFolder {
+                LabeledContent("Indexed") {
+                    if files.indexing { ProgressView().controlSize(.small) } else { Text("\(files.entries.count) files") }
+                }
+                Button("Stop using folder", role: .destructive) { files.clear() }.rowButton()
+                TextField("Find in your files", text: $query)
+                ForEach(files.search(query), id: \.url) { Text($0.name).lineLimit(1).font(.footnote) }
+            }
+        } header: {
+            Text("Course files folder")
+        } footer: {
+            Text("File names only are indexed on this \(Device.name), never read or sent. Files whose path has a course code and words from the title show as DOC chips.")
+        }
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { r in
+            if case .success(let url) = r { files.setFolder(url) }
+        }
+        .task { if files.entries.isEmpty { await files.refresh() } }
     }
 }

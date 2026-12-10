@@ -106,6 +106,10 @@ struct StudyPlanView: View {
                 Button("Options", systemImage: "slider.horizontal.3") { showOptions = true }
             }
             ToolbarItem(placement: .primaryAction) {
+                ShareLink("Export .ics", item: ICSFile(blocks: plan.blocks), preview: SharePreview("study-plan.ics"))
+                    .disabled(plan.blocks.isEmpty)
+            }
+            ToolbarItem(placement: .primaryAction) {
                 Button("Add to Calendar", systemImage: "calendar.badge.plus") { Task { await addToCalendar(plan.blocks) } }
                     .disabled(plan.blocks.isEmpty)
             }

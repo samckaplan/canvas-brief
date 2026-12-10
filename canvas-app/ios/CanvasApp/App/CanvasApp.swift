@@ -49,9 +49,22 @@ struct CanvasApp: App {
                 // Lock on leaving the app, but keep listening if a recording is running.
                 if phase == .background, model.transcriber.phase == .idle { model.lockIfNeeded() }
                 if phase == .active { model.refreshProgress() }
+                #if os(iOS)
+                if phase == .active { Task { await model.syncIfStale() } }
+                #endif
             }
             .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in model.refreshProgress() }
             .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in model.refreshProgress() }
+            .task(id: model.isLocked) {
+                // Runs at launch and again after unlocking; on the Mac it keeps repeating while the app runs.
+                await model.syncIfStale()
+                #if os(macOS)
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(3 * 3600))
+                    await model.syncIfStale()
+                }
+                #endif
+            }
             .tint(model.settings.accent.color)
             .onChange(of: model.settings.accent, initial: true) { _, accent in
                 #if os(iOS)
