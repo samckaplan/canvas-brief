@@ -13,6 +13,30 @@ Two front ends, one engine:
                                   └── no uploads, no telemetry, no third party
 ```
 
+## What you see
+
+The app opens on **Reminders** — deliberately blunt. It answers one question,
+"what do I have to do?", in plain urgency buckets, with the nearest thing
+pulled out as a single big focus card above the rest:
+
+```
+LATE · 3 days late
+My First Song Feedback
+Digital Music Production — 50 points · nothing submitted
+You need to do this.
+[Open in Canvas]  [I did it]  [Not mine]
+```
+
+Everything else is one tab away:
+
+- **Overview** — due today, missing work, per-course summary, grades.
+- **Planner** — a week of deadlines with movable suggested work sessions.
+- **Settings** — Canvas URL, sync schedule, documents, and how much is indexed.
+
+Your own files are attached to the work they belong to, as chips under each
+item. A **DRIVE** chip opens the live Google Doc in your browser; a **DOC**
+chip opens the local file. See *Where your files are* below.
+
 ## The desktop app
 
 Build and install:
