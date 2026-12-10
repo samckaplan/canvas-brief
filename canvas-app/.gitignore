@@ -1,0 +1,21 @@
+# Rust
+target/
+core/target/
+# Xcode
+build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+# Generated Rust artifacts (rebuilt by scripts/build-core.sh)
+ios/Frameworks/
+ios/CanvasApp/Generated/
+# impeccable runtime
+.impeccable/questions/
+.impeccable/review/diff/
+.DS_Store
+.impeccable/mocks/
+
+# Web
+web/src/core/
+web/node_modules/
+web/dist/
