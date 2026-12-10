@@ -111,7 +111,8 @@ struct SchoolView: View {
                 }
             }
             .navigationTitle("School")
-            .refreshable { await refresh(sources, key) }
+            .refreshable { await CourseFiles.shared.refresh(); await refresh(sources, key) }
+            .task { if CourseFiles.shared.entries.isEmpty { await CourseFiles.shared.refresh() } }
             .toolbar {
                 if !sources.isEmpty {
                     ToolbarItem(placement: .primaryAction) {
@@ -302,6 +303,19 @@ struct Owed {
         return 1
     }
 
+    /// Why this is first: how close the deadline is, plus what makes it heavy.
+    var why: String {
+        let s = due.timeIntervalSinceNow
+        let n = Int(abs(s) / 3600)
+        let span = n < 1 ? "under an hour" : n < 48 ? "\(n) hour\(n == 1 ? "" : "s")" : "\(n / 24) days"
+        var parts = [s < 0 ? "Overdue by \(span)" : "Due in \(span)"]
+        if !a.missing, s < 0 { parts.append("nothing submitted") } // the meta line already says it for missing work
+        let t = a.name.lowercased()
+        if ["exam", "midterm", "final"].contains(where: t.contains) { parts.append("exams need runway") }
+        else if weight > 1 { parts.append("bigger than a usual assignment") }
+        return parts.joined(separator: " · ")
+    }
+
     var label: String {
         switch bucket {
         case .late:
@@ -335,6 +349,8 @@ private struct OwedCard: View {
                         Text(([f.course] + [f.a.points.map { "\($0.formatted()) points" }, f.a.missing ? "nothing submitted" : nil].compactMap { $0 })
                                 .filter { !$0.isEmpty }.joined(separator: " · "))
                             .font(.subheadline).foregroundStyle(.secondary)
+                        Text(f.why).font(.footnote).foregroundStyle(.secondary)
+                        DocChips(title: f.a.name, course: f.course)
                     }
                     HStack {
                         if let url = f.a.url.flatMap(URL.init(string:)) { Link("Open", destination: url) }
@@ -417,6 +433,7 @@ struct AssignmentRow: View {
                     status
                 }
                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                DocChips(title: a.name, course: course ?? "")
             }
             Spacer()
             if countdown, let chip = Self.chip(a.due) {

@@ -1,6 +1,7 @@
 <script>
   import { app } from '../lib/app.svelte.js';
   import { listColor } from '../lib/due.js';
+  import { buildIcs } from '../lib/ics.js';
 
   const plan = $derived(app.tasks && app.plan());
   const days = $derived.by(() => {
@@ -21,6 +22,12 @@
   const colorOf = (id) => listColor(app.tasks.find((t) => t.id === id)?.list ?? 'Inbox');
   const clock = (t) => new Date(t * 1000).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 
+  function download() {
+    const url = URL.createObjectURL(new Blob([buildIcs(plan.blocks)], { type: 'text/calendar' }));
+    Object.assign(document.createElement('a'), { href: url, download: 'study-plan.ics' }).click();
+    URL.revokeObjectURL(url);
+  }
+
   function dayLabel(d) {
     const today = new Date();
     const n = Math.round((new Date(d.toDateString()) - new Date(today.toDateString())) / 86400000);
@@ -29,6 +36,10 @@
 </script>
 
 <p class="footnote intro">School work due in the next two weeks, fitted into 4–9 PM each evening, earliest deadline first. In the iPhone, iPad and Mac apps the plan works around your calendar.</p>
+
+{#if plan.blocks.length}
+  <button class="link" onclick={download}>Download .ics</button>
+{/if}
 
 {#if plan.at_risk.length}
   <h2 class="section-title risk">Won't fit before it's due</h2>

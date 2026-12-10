@@ -24,7 +24,9 @@ final class AppModel {
     var errorMessage: String?
     var isLocked: Bool
     var isSyncing = false
-    var lastSync: Date?
+    var lastSync: Date? = UserDefaults.standard.object(forKey: "lastSync") as? Date {
+        didSet { UserDefaults.standard.set(lastSync, forKey: "lastSync") }
+    }
     /// Bumped on every applied change set, for haptics.
     var appliedCount = 0
     var tab: AppTab = .talk
@@ -567,6 +569,13 @@ final class AppModel {
     }
 
     // MARK: Hub
+
+    /// Sync on open and when the app becomes active, if school sources are connected and the last sync is stale.
+    func syncIfStale() async {
+        guard !isLocked, store != nil, settings.canvas != nil || settings.classroom != nil || settings.moodle != nil,
+              Date.now.timeIntervalSince(lastSync ?? .distantPast) > 30 * 60 else { return }
+        await syncSources()
+    }
 
     func syncSources() async {
         guard let store, !isSyncing else { return }
