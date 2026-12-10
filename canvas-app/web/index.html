@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <meta name="color-scheme" content="light dark">
+    <meta name="description" content="Talk through everything on your mind. Canvas App turns it into one to-do list, linked to your classes, and hides student data before any AI sees it.">
+    <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+    <title>Canvas App</title>
+    <link rel="stylesheet" href="/src/landing.css">
+  </head>
+  <body>
+    <header class="nav">
+      <span class="brand">Canvas App</span>
+      <a class="nav-link" href="#privacy">Privacy</a>
+      <a class="button small" href="/app/">Open Web App</a>
+    </header>
+
+    <main>
+      <section class="hero">
+        <h1>Say everything on your mind.<br><span class="muted">Get one list.</span></h1>
+        <p class="lede">Ramble about your week for as long as you like. Canvas App pulls out every task, merges repeats, and links them to your assignments, reminders and calendars.</p>
+        <p class="ctas">
+          <a class="button" href="/app/">Open Web App</a>
+          <span class="soon">iPhone, iPad and Mac apps coming soon</span>
+        </p>
+
+        <div class="mock" aria-label="Example: what a spoken update turns into">
+          <p class="bubble">Okay so tonight I need to finish the enzyme lab, it's due at midnight. Email the professor about an extension on the econ thing. Oh, and gym every weekday at 7.</p>
+          <div class="card">
+            <p class="card-head"><span class="spark" aria-hidden="true">✦</span> Added 3 tasks and linked 1 to Canvas.</p>
+            <ul>
+              <li><span class="plus" aria-hidden="true">+</span><span><b>Finish enzyme kinetics lab report</b><small><i class="blue">BIO 201</i> · Today, 11:59 PM · Canvas</small></span></li>
+              <li><span class="plus" aria-hidden="true">+</span><span><b>Email [PERSON_1] about extension</b><small><i class="pink">ECON 102</i> · <em>Today, 5:00 PM</em></small></span></li>
+              <li><span class="plus" aria-hidden="true">+</span><span><b>Go to the gym</b><small><i class="red">Health</i> · Weekdays, 7:00 AM ↻</small></span></li>
+            </ul>
+            <p class="card-foot"><span>3 changes</span><span class="undo">Undo</span></p>
+          </div>
+        </div>
+      </section>
+
+      <section class="grid">
+        <article>
+          <h2>Talk, don't type</h2>
+          <p>Speech is transcribed on your device with Apple's speech engine. Audio is never stored or uploaded.</p>
+        </article>
+        <article>
+          <h2>Your whole school life</h2>
+          <p>Canvas, Google Classroom and Moodle: assignments, grades, missing work and announcements in one place.</p>
+        </article>
+        <article>
+          <h2>The ultimate task hub</h2>
+          <p>Reminders, Google Tasks, Notion, Google Calendar and Notion Calendar, cross-referenced so nothing shows up twice.</p>
+        </article>
+        <article>
+          <h2>A plan that learns</h2>
+          <p>A study plan fitted around your calendar, and estimates that learn from the time you actually log.</p>
+        </article>
+      </section>
+
+      <section class="privacy" id="privacy">
+        <h2>Student data never reaches the AI.</h2>
+        <p>Before anything is sent, names, courses, grades, student IDs and contact details are replaced on your device with tokens like <code>[PERSON_1]</code>. The model only ever sees the tokens; your device swaps the real words back in. Built for FERPA, with a log of exactly what was sent.</p>
+        <ul class="facts">
+          <li><b>AES-256-GCM</b> encryption at rest, key kept on your device</li>
+          <li><b>On-device mode</b> with Apple Intelligence sends nothing at all</li>
+          <li><b>Zero-retention</b> cloud models only, when you choose cloud</li>
+          <li><b>Every change undoable</b>, every request inspectable</li>
+        </ul>
+        <p class="note">The web app keeps your tasks encrypted in your browser. Voice and AI stay in the Apple apps until the browser can hide student data just as reliably.</p>
+      </section>
+    </main>
+
+    <footer class="foot">Canvas App is in development and not yet available. Not affiliated with Instructure or Apple.</footer>
+  </body>
+</html>

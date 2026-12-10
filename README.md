@@ -4,7 +4,19 @@ MIT licensed — see [LICENSE](LICENSE).
 
 A daily study briefing built from your Canvas data and your own course files. Runs entirely on your Mac.
 
-Two front ends, one engine:
+## Two apps in this repo
+
+| | What it is | Where |
+| --- | --- | --- |
+| **Canvas Brief** | Python + pywebview Mac app: read-only Canvas sync, urgency ranking, Reminders focus card, planner, your own course files attached to each assignment. | `canvas_brief/` (this README) |
+| **Canvas App** | SwiftUI app for iPhone, iPad and Mac (plus a Svelte web app) with an encrypted Rust core: talk or type a ramble and free AI models turn it into tasks; Reminders-style task lists; grades, missing work and announcements from Canvas, Google Classroom and Moodle; study plan, focus timer, streaks. Names and identifiers are removed on the device before anything reaches an AI. | [`canvas-app/`](canvas-app/README.md) |
+
+Ideas shared between them: Canvas App's School tab now opens with Canvas Brief's
+blunt "what do I have to do?" card: late work first, then today, tomorrow and
+this week, exams weighted above projects, essays and quizzes, with **I did it**
+and **Not mine** on the focus item.
+
+Canvas Brief has two front ends, one engine:
 
 - **Canvas Brief.app** — a desktop window with a dashboard, planner and settings.
 - **`python -m canvas_brief`** — the CLI, plus a launchd job that syncs every morning.
