@@ -16,7 +16,15 @@ from . import config, docmatch, drivescan, render, store, syncer, views
 from .canvas import Canvas, CanvasError
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-LAUNCH_AGENT_LABEL = "com.canvasbrief.app"
+# Default launchd label. Overridable via config so a fork does not collide with
+# an existing install, and so no personal identifier ships in the source.
+DEFAULT_LAUNCH_LABEL = "com.canvasbrief.app"
+
+
+def launch_label(cfg: Optional[Dict[str, Any]] = None) -> str:
+    if cfg is None:
+        cfg = config.load()
+    return str(cfg.get("launch_agent_label") or DEFAULT_LAUNCH_LABEL)
 
 
 # --------------------------------------------------------------------- doctor
@@ -369,9 +377,9 @@ def cmd_rescan(args: argparse.Namespace) -> int:
     return 0
 
 
-def _write_docs_plist(minutes: int, python: str, log_dir: Path) -> Path:
+def _write_docs_plist(minutes: int, python: str, log_dir: Path, base_label: str) -> Path:
     """A second launchd job that only rescans documents, on an interval."""
-    label = LAUNCH_AGENT_LABEL + ".docs"
+    label = base_label + ".docs"
     target = Path.home() / "Library" / "LaunchAgents" / (label + ".plist")
     plist = """<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -511,9 +519,11 @@ def cmd_google_forget(args: argparse.Namespace) -> int:
 
 
 def cmd_schedule(args: argparse.Namespace) -> int:
-    plist_name = LAUNCH_AGENT_LABEL + ".plist"
+    cfg = config.load()
+    base_label = launch_label(cfg)
+    plist_name = base_label + ".plist"
     target = Path.home() / "Library" / "LaunchAgents" / plist_name
-    docs_target = Path.home() / "Library" / "LaunchAgents" / (LAUNCH_AGENT_LABEL + ".docs.plist")
+    docs_target = Path.home() / "Library" / "LaunchAgents" / (base_label + ".docs.plist")
 
     if args.remove:
         for path in (target, docs_target):
@@ -569,7 +579,7 @@ def cmd_schedule(args: argparse.Namespace) -> int:
 </dict>
 </plist>
 """.format(
-        label=LAUNCH_AGENT_LABEL,
+        label=base_label,
         python=python,
         root=REPO_ROOT,
         hour=hour,
@@ -588,7 +598,7 @@ def cmd_schedule(args: argparse.Namespace) -> int:
 
     every = int(getattr(args, "docs_every", 0) or 0)
     if every > 0:
-        docs_path = _write_docs_plist(every, python, log_dir)
+        docs_path = _write_docs_plist(every, python, log_dir, base_label)
         print("rescanning documents every {} min -> {}".format(every, docs_path))
     else:
         if docs_target.exists():

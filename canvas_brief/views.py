@@ -242,6 +242,77 @@ def reveal_doc(conn: Any, path: str) -> Dict[str, Any]:
     return {"ok": True}
 
 
+# ------------------------------------------------------------------ reminders
+
+
+def reminders(conn: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """The blunt, first thing you see: what you owe, biggest and nearest first.
+
+    Deliberately not the dashboard. This view answers one question — "what do I
+    have to do?" — in plain urgency buckets, with no course breakdown, no grades
+    and no stats to read past. The first item is singled out as the focus.
+    """
+    now = _now()
+    context = _context(conn)
+    tasks = _open_tasks(conn, context, now)
+    docs = store.doc_search_rows(conn)
+    _attach_files(tasks, docs)
+
+    today = _local(now).date()
+    tomorrow = (today + timedelta(days=1)).isoformat()
+
+    def urgency(task: Dict[str, Any]) -> Optional[str]:
+        hours = task["hours"]
+        if task["missing"] and hours < 0:
+            return "late"
+        if task["date"] == today.isoformat() and hours >= -12:
+            return "today"
+        if task["date"] == tomorrow:
+            return "tomorrow"
+        if hours is not None and 0 <= hours <= 7 * 24:
+            return "soon"
+        return None
+
+    order = {"late": 0, "today": 1, "tomorrow": 2, "soon": 3}
+    items = []
+    for task in tasks:
+        label = urgency(task)
+        if not label:
+            continue
+        items.append(
+            {
+                **task,
+                "urgency": label,
+                "late_by": round(-task["hours"] / 24) if label == "late" else 0,
+            }
+        )
+    items.sort(key=lambda item: (order[item["urgency"]], item["due"]))
+
+    counts: Dict[str, int] = {"late": 0, "today": 0, "tomorrow": 0, "soon": 0}
+    for item in items:
+        counts[item["urgency"]] += 1
+
+    due_count = counts["late"] + counts["today"]
+    if due_count:
+        headline = "You have {} thing{} to do right now".format(
+            due_count, "" if due_count == 1 else "s"
+        )
+    elif counts["tomorrow"]:
+        headline = "Nothing due today. {} for tomorrow".format(counts["tomorrow"])
+    else:
+        headline = "You're clear right now"
+
+    return {
+        "generated": _local(now).strftime("%A %d %B, %H:%M"),
+        "last_sync": _last_sync_text(conn),
+        "headline": headline,
+        "counts": counts,
+        "total": len(items),
+        "items": items,
+        "focus": items[0] if items else None,
+    }
+
+
 # ----------------------------------------------------------------- dashboard
 
 

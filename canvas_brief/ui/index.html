@@ -26,8 +26,11 @@
     </div>
 
     <nav class="nav" id="nav">
-      <button class="nav-btn active" data-view="dashboard">
-        <span class="nav-dot"></span>Dashboard
+      <button class="nav-btn active" data-view="reminders">
+        <span class="nav-dot"></span>Reminders
+      </button>
+      <button class="nav-btn" data-view="dashboard">
+        <span class="nav-dot"></span>Overview
       </button>
       <button class="nav-btn" data-view="planner">
         <span class="nav-dot"></span>Planner
@@ -49,8 +52,23 @@
 
   <main class="main">
 
+    <!-- ------------------------------------------------------- reminders -->
+    <section class="view" id="view-reminders">
+      <header class="view-head">
+        <div>
+          <h1 id="remindHeadline">You need to do this</h1>
+          <p class="sub" id="remindSub">—</p>
+        </div>
+        <div class="head-actions">
+          <button class="btn ghost" id="remindRefresh">Refresh</button>
+        </div>
+      </header>
+      <div id="remindFocus"></div>
+      <div class="remind-list" id="remindList"></div>
+    </section>
+
     <!-- ------------------------------------------------------- dashboard -->
-    <section class="view" id="view-dashboard">
+    <section class="view" id="view-dashboard" hidden>
       <header class="view-head">
         <div>
           <h1>Today</h1>

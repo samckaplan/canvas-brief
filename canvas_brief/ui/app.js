@@ -112,11 +112,107 @@ function setView(view) {
   document.querySelectorAll(".view").forEach((section) => {
     section.hidden = section.id !== "view-" + view;
   });
+  if (view === "reminders") loadReminders();
   if (view === "planner") loadPlanner(state.week);
   if (view === "settings") loadSettings();
+  if (view === "dashboard") loadDashboard();
 }
 
-/* ---------------------------------------------------------------- dashboard */
+/* ---------------------------------------------------------------- reminders */
+
+const URGENCY = {
+  late:     { label: "LATE",     cls: "late" },
+  today:    { label: "TODAY",    cls: "today" },
+  tomorrow: { label: "TOMORROW", cls: "tomorrow" },
+  soon:     { label: "SOON",     cls: "soon" },
+};
+
+function bigWhen(item) {
+  const h = item.hours;
+  if (h == null) return "";
+  if (item.urgency === "late") {
+    return item.late_by > 1 ? item.late_by + " days late" : "late today";
+  }
+  if (h < 0) return "due earlier today";
+  if (h < 1) return "due in minutes";
+  if (h < 24) return "due in " + Math.round(h) + "h";
+  return "due in " + Math.round(h / 24) + " days";
+}
+
+function reminderActions(item) {
+  return (
+    '<div class="remind-actions">' +
+      (item.url ? '<button class="btn" data-open="' + esc(item.url) + '">Open in Canvas</button>' : "") +
+      '<button class="btn ghost" data-done="' + esc(item.id) + '">I did it</button>' +
+      '<button class="btn ghost" data-hide="' + esc(item.id) + '">Not mine</button>' +
+    "</div>"
+  );
+}
+
+function focusHtml(item) {
+  if (!item) return "";
+  const u = URGENCY[item.urgency] || URGENCY.soon;
+  return (
+    '<div class="focus-card ' + u.cls + '">' +
+      '<div class="focus-tag">' + esc(u.label) + " · " + esc(bigWhen(item)) + "</div>" +
+      '<div class="focus-title">' + esc(item.title) + "</div>" +
+      '<div class="focus-meta">' + esc(item.course) +
+        (item.points ? " · " + esc(item.points) + " points" : "") +
+        (item.missing ? " · nothing submitted" : "") +
+        (item.due_local ? " · " + esc(item.due_local) : "") +
+      "</div>" +
+      '<div class="focus-need">You need to do this.</div>' +
+      filesHtml(item.files) +
+      reminderActions(item) +
+    "</div>"
+  );
+}
+
+function reminderRow(item) {
+  const u = URGENCY[item.urgency] || URGENCY.soon;
+  return (
+    '<div class="remind-row ' + u.cls + '">' +
+      '<div class="remind-badge">' + esc(u.label) + "</div>" +
+      '<div class="remind-body">' +
+        '<div class="remind-title">' + esc(item.title) + "</div>" +
+        '<div class="remind-meta">' + esc(item.course) +
+          (item.points ? " · " + esc(item.points) + " pts" : "") +
+          ' · <span class="remind-when">' + esc(bigWhen(item)) + "</span>" +
+        "</div>" +
+        filesHtml(item.files) +
+      "</div>" +
+      '<div class="remind-side">' + esc(item.due_local || "") + "</div>" +
+    "</div>"
+  );
+}
+
+function renderReminders(data) {
+  state.reminders = data;
+  $("remindHeadline").textContent = data.headline || "You're clear right now";
+  $("remindSub").textContent =
+    (data.last_sync ? "Canvas synced " + data.last_sync + " · " : "") + (data.generated || "");
+
+  $("remindFocus").innerHTML = focusHtml(data.focus);
+
+  const items = (data.items || []).slice(1); // the focus is shown above
+  const box = $("remindList");
+  if (!items.length) {
+    box.innerHTML = data.total
+      ? ""
+      : '<div class="remind-empty">Nothing is due. Nothing is missing. You\'re all clear.</div>';
+    return;
+  }
+  box.innerHTML =
+    '<h2 class="section-title">The rest</h2>' + items.map(reminderRow).join("");
+}
+
+async function loadReminders() {
+  const data = await bridge().reminders();
+  if (data && data.error) { toast(data.error); return; }
+  renderReminders(data);
+}
+
+
 
 function renderDashboard(data) {
   state.dashboard = data;

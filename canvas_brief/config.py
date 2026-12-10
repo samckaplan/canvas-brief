@@ -41,6 +41,8 @@ DEFAULTS: Dict[str, Any] = {
     "week_days": 7,
     "token_added_at": None,
     "last_sync_at": None,
+    # launchd label; overridable so a fork does not collide with an install
+    "launch_agent_label": "com.canvasbrief.app",
 }
 
 

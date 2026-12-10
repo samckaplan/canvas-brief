@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
   Sample launchd job. `python3 -m canvas_brief schedule` writes this to
-  ~/Library/LaunchAgents/com.canvasbrief.app.plist with the correct
-  absolute paths for your machine, so prefer that command over copying this file.
+  ~/Library/LaunchAgents/com.canvasbrief.app.plist with the correct absolute
+  paths for your machine, so prefer that command over copying this file.
 -->
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -15,10 +15,10 @@
     <string>canvas_brief</string>
     <string>sync</string>
   </array>
-  <key>WorkingDirectory</key><string>/Users/you/AgentWorkspace/documents/canvas-brief</string>
+  <key>WorkingDirectory</key><string>/Users/you/canvas-brief</string>
   <key>EnvironmentVariables</key>
   <dict>
-    <key>PYTHONPATH</key><string>/Users/you/AgentWorkspace/documents/canvas-brief</string>
+    <key>PYTHONPATH</key><string>/Users/you/canvas-brief</string>
   </dict>
   <key>StartCalendarInterval</key>
   <dict>

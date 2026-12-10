@@ -110,6 +110,17 @@ class Api:
 
         return self._guard(run)
 
+    def reminders(self) -> Dict[str, Any]:
+        """The blunt first screen: what you owe, biggest and nearest first."""
+        def run() -> Dict[str, Any]:
+            conn = self._conn()
+            try:
+                return views.reminders(conn, config.load())
+            finally:
+                conn.close()
+
+        return self._guard(run)
+
     def planner_week(self, week_start: Optional[str] = None) -> Dict[str, Any]:
         def run() -> Dict[str, Any]:
             conn = self._conn()
